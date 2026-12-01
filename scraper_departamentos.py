@@ -3,11 +3,14 @@
 
 Basado en los selectores de scraper_casas.py. La descripción se procesa en
 memoria para recuperar medidas y antigüedad. El CSV no guarda texto libre.
+Las coordenadas (latitud/longitud) salen de la ficha de detalle y pueden ser
+aproximadas si el anunciante ocultó la ubicación exacta.
 Prompt de apoyo: adaptar el scraper de casas para departamentos en venta en
 Cumbayá, Tumbaco y Puembo, añadir antigüedad y explicar cómo ejecutarlo.
 """
 
 import argparse
+import base64
 import csv
 import json
 import re
@@ -64,6 +67,8 @@ class Departamento:
     parqueaderos: int | None = None
     antiguedad_anios: int | None = None
     antiguedad_fuente: str = ""
+    latitud: float | None = None
+    longitud: float | None = None
 
 
 def text(value):
@@ -244,6 +249,48 @@ def enrich(item, html):
     years, source = age(parts, description, now_ec().year)
     if years is not None:
         item.antiguedad_anios, item.antiguedad_fuente = years, source
+    lat, lon = coordinates(html, soup)
+    if lat is not None:
+        item.latitud, item.longitud = lat, lon
+
+
+def coordinate(value):
+    """Plusvalía publica algunas coordenadas en base64."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        pass
+    try:
+        return float(base64.b64decode(str(value), validate=True).decode())
+    except (ValueError, UnicodeDecodeError):
+        return None
+
+
+def valid_coordinates(lat, lon):
+    # Ecuador continental; descarta 0,0 y valores vacíos o corruptos.
+    return (lat is not None and lon is not None
+            and -5.1 <= lat <= 1.7 and -81.2 <= lon <= -75.1)
+
+
+def coordinates(html, soup):
+    lat = re.search(r"mapLatOf\s*=\s*[\"']([^\"']+)", html)
+    lon = re.search(r"mapLngOf\s*=\s*[\"']([^\"']+)", html)
+    if lat and lon:
+        lat, lon = coordinate(lat[1]), coordinate(lon[1])
+        if valid_coordinates(lat, lon):
+            return round(lat, 6), round(lon, 6)
+    for script in soup.find_all("script", type="application/ld+json"):
+        try:
+            data = json.loads(script.string or "")
+        except (json.JSONDecodeError, TypeError):
+            continue
+        for item in data if isinstance(data, list) else [data]:
+            geo = item.get("geo") if isinstance(item, dict) else None
+            if isinstance(geo, dict):
+                lat, lon = coordinate(geo.get("latitude")), coordinate(geo.get("longitude"))
+                if valid_coordinates(lat, lon):
+                    return round(lat, 6), round(lon, 6)
+    return None, None
 
 
 class StopRun(Exception):
@@ -366,7 +413,8 @@ def export(prefix, items):
     workbook.save(excel_temp)
     excel_temp.replace(excel_path)
     with_age = sum(item.antiguedad_anios is not None for item in items)
-    print(f"{len(items)} departamentos, {with_age} con antigüedad: {csv_path} y {excel_path}")
+    with_coords = sum(item.latitud is not None for item in items)
+    print(f"{len(items)} departamentos, {with_age} con antigüedad, {with_coords} con coordenadas: {csv_path} y {excel_path}")
 
 
 def offline(folder, zones):
@@ -434,7 +482,9 @@ def online(args, state_path, state):
                     write_json(state_path, state)
                     print(f"{zone} página {page}: {card_count} fichas, {len(listings)} aceptadas.")
             if args.detalles or args.solo_detalles:
-                done = set(state["detalles"])
+                # Fichas visitadas antes de existir latitud/longitud se revisan una vez más.
+                checked = state.setdefault("coordenadas_revisadas", [])
+                done = set(state["detalles"]) & set(checked)
                 selected = {ZONAS[slug] for slug in args.zonas}
                 pending = [Departamento(**data) for key, data in state["datos"].items()
                            if key not in done and data["zona_busqueda"] in selected]
@@ -448,14 +498,21 @@ def online(args, state_path, state):
                         continue
                     except PageNotFound:
                         print(f"Ficha {item.id}: el portal indica que ya no está disponible.")
+                        if item.id in state["detalles"] and item.id not in checked:
+                            checked.append(item.id)
+                            write_json(state_path, state)
                         continue
                     enrich(item, html)
                     state["datos"][item.id] = asdict(item)
-                    state["detalles"].append(item.id)
+                    if item.id not in state["detalles"]:
+                        state["detalles"].append(item.id)
+                    if item.id not in checked:
+                        checked.append(item.id)
                     write_json(state_path, state)
                     years = item.antiguedad_anios
                     age_message = "sin antigüedad detectada" if years is None else f"{years} años"
-                    print(f"Ficha {index}/{len(pending)} ({item.id}): {age_message}.")
+                    coords_message = "sin coordenadas" if item.latitud is None else f"{item.latitud}, {item.longitud}"
+                    print(f"Ficha {index}/{len(pending)} ({item.id}): {age_message}; {coords_message}.")
         except Error as error:
             raise StopRun(str(error).splitlines()[0]) from error
         finally:
