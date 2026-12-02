@@ -4,14 +4,17 @@
 #
 #   scrapers/correr_fichas.sh          # everything, on this machine
 #   scrapers/correr_fichas.sh 2/4      # only part 2 of 4 (when splitting across 4 machines)
+#   scrapers/correr_fichas.sh 2/4 --rapido   # extra options go to `python -m scrapers.fichas`
+#   scrapers/correr_fichas.sh "" --rapido    # everything, fast
 #
 # Detached, so it survives closing the terminal:
 #   setsid nohup scrapers/correr_fichas.sh 2/4 > data/logs/fichas_$(date +%Y%m%d_%H%M).log 2>&1 &
 cd "$(dirname "$0")/.." || exit 1
 mkdir -p data/logs
 PARTE="${1:-}"
-OPC=()
-[ -n "$PARTE" ] && OPC=(--parte "$PARTE")
+shift || true
+OPC=("$@")
+[ -n "$PARTE" ] && OPC+=(--parte "$PARTE")
 
 pendientes() {
   .venv/bin/python - "$PARTE" <<'EOF'

@@ -7,6 +7,7 @@ Ejemplos (desde la raíz del proyecto):
     python -m scrapers.fichas --reparsear                     # re-parsear el HTML guardado, sin navegador
     python -m scrapers.fichas --solo-exportar                 # regenerar el CSV
     python -m scrapers.fichas --parte 2/4                     # 2.ª de 4 máquinas (cada una hace 1/4)
+    python -m scrapers.fichas --parte 2/4 --rapido            # lo mismo, ~3-4x más rápido
 """
 from __future__ import annotations
 
@@ -46,8 +47,13 @@ def _args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--reparsear", action="store_true", help="Re-parsear el HTML del caché, sin navegador")
     p.add_argument("--solo-exportar", action="store_true", help="Solo regenerar el CSV")
     g = p.add_argument_group("anti-bloqueo")
-    g.add_argument("--delay", nargs=2, type=float, default=[3.0, 7.0], metavar=("MIN", "MAX"))
-    g.add_argument("--pausa-cada", type=int, default=25)
+    g.add_argument("--rapido", action="store_true",
+                   help="Menos cuidadoso, ~3-4x más rápido: pausas de 1-2.5 s, pausa larga de 20-40 s cada "
+                        "100 fichas, sin scroll y sin imágenes. Si el sitio bloquea, el enfriamiento sigue igual")
+    g.add_argument("--delay", nargs=2, type=float, default=None, metavar=("MIN", "MAX"),
+                   help="Segundos aleatorios entre fichas (por defecto 3 7; con --rapido 1 2.5)")
+    g.add_argument("--pausa-cada", type=int, default=None,
+                   help="Pausa larga cada N fichas (por defecto 25; con --rapido 100); 0 = nunca")
     g.add_argument("--max-solicitudes", type=int, default=500)
     g.add_argument("--headless", action="store_true")
     g.add_argument("--navegador", default="firefox", choices=["chrome", "firefox"])
@@ -85,9 +91,15 @@ def _visitar(caso: EnriquecerCasasConFicha, cfg: Config, args: argparse.Namespac
         Bloqueado, FuentePlusvalia, LimiteAlcanzado, Navegador, Ritmo,
     )
 
-    ritmo = Ritmo(delay=tuple(args.delay), pausa_cada=args.pausa_cada, max_solicitudes=args.max_solicitudes)
+    rapido = args.rapido
+    ritmo = Ritmo(delay=tuple(args.delay or ((1.0, 2.5) if rapido else (3.0, 7.0))),
+                  pausa_cada=args.pausa_cada if args.pausa_cada is not None else (100 if rapido else 25),
+                  pausa_larga=(20.0, 40.0) if rapido else (60.0, 150.0),
+                  max_solicitudes=args.max_solicitudes)
     nav = Navegador(cfg.perfil_navegador(args.navegador), headless=args.headless, proxy=args.proxy,
-                    ligero=args.ligero, navegador=args.navegador)
+                    ligero=args.ligero or rapido, navegador=args.navegador, humano=not rapido)
+    if rapido:
+        print("Modo rápido: pausas cortas, sin scroll ni imágenes.")
     caso.fuente = FuentePlusvalia(nav, ritmo)
     print(f"Caché HTML: {cfg.html_cache_dir}")
     try:

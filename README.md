@@ -61,6 +61,10 @@ other's work. Each one saves to its own file, so pushing them to git doesn't con
    python -m scrapers.fichas --parte 2/4         # any OS: up to 500 pages; run again until 0 are pending
    ```
    Progress goes to `data/raw/fichas_progreso_parte2de4.json`.
+   Add `--rapido` (e.g. `scrapers/correr_fichas.sh 2/4 --rapido`) for ~20 min instead of
+   ~70 min per part: 1–2.5 s between pages, a short break every 100, no scrolling and no
+   images. It is easier to spot as a bot; if Plusvalia starts blocking, the scraper still
+   cools down and stops, and you can continue later without `--rapido`.
 3. Each machine commits and pushes only its own `fichas_progreso_parteNde4.json`.
 4. Once all four are pulled onto one machine, combine them and rebuild the final file:
    ```bash
