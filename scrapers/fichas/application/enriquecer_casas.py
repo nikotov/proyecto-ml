@@ -1,4 +1,7 @@
 """Caso de uso: completar los avisos del listado (casas y departamentos) con los datos de su ficha."""
+
+# Prompt IA (Claude Code), modificaciones de este archivo:
+#   "Lets get apartments up to the rest of the db" y "4 separate machines" (tipo y parte)
 from __future__ import annotations
 
 from dataclasses import dataclass, field

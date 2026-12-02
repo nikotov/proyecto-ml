@@ -5,6 +5,11 @@ perfil persistente. Extracción responsable: el navegador no oculta que está
 automatizado, no usa proxies, no resuelve ni evade CAPTCHA, y ante un bloqueo
 (403/429/503 o página de verificación) la corrida se detiene sin reintentar.
 """
+
+# Prompt IA (Claude Code), modificaciones de este archivo:
+#   "It only works when I have the browser focused" (Firefox sin throttling, XWayland)
+#   "No evadan bloqueos ni CAPTCHA" (sin ocultar la automatización, sin proxies, sin reintentos
+#     tras un bloqueo, robots.txt)
 from __future__ import annotations
 
 import os
@@ -14,6 +19,7 @@ import time
 from pathlib import Path
 
 from scrapers.fichas.domain.ports import PaginaObtenida
+from scrapers.robots import RobotsNoDisponible, leer_robots, permitted
 
 # Títulos de las páginas de bloqueo / desafío de Cloudflare o del WAF
 TITULOS_DESAFIO = (
@@ -122,6 +128,12 @@ class Navegador:
             self.ctx.route("**/*", lambda r: r.abort()
                            if r.request.resource_type in ("image", "media", "font") else r.continue_())
         self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
+        # robots.txt is read once per run; without it the run does not start
+        try:
+            self.robots = leer_robots(self.ctx)
+        except RobotsNoDisponible as e:
+            self.close()
+            sys.exit(f"⛔ {e} No se continúa sin poder respetar robots.txt.")
 
     def _en_desafio(self) -> bool:
         try:
@@ -131,7 +143,11 @@ class Navegador:
         return any(m in titulo for m in TITULOS_DESAFIO)
 
     def get(self, url: str, wait_selector: str | None = None) -> PaginaObtenida:
+        if not permitted(url, self.robots):
+            raise Bloqueado(f"robots.txt no permite {url}")
         resp = self.page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+        if not permitted(self.page.url, self.robots):
+            raise Bloqueado(f"el portal redirigió a una ruta no permitida: {self.page.url}")
         status = resp.status if resp else None
         if self._en_desafio():
             limite = time.time() + self.espera_desafio

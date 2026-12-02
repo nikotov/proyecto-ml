@@ -21,7 +21,7 @@ Uso (desde la raíz del proyecto):
 
 # Prompt IA (Claude Code): "Los requisitos del curso dicen: no recolecten ni difundan
 # nombres, teléfonos, correos u otros datos personales. Quita el anunciante y los datos
-# de contacto de todos los archivos versionados." Revisado y ajustado por el equipo.
+# de contacto de todos los archivos versionados."
 """
 from __future__ import annotations
 

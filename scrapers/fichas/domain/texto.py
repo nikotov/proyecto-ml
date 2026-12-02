@@ -1,4 +1,7 @@
 """Funciones puras para convertir texto de avisos en números (sin I/O, sin HTML)."""
+
+# Prompt IA (Claude Code), modificaciones de este archivo:
+#   "No recolecten ni difundan nombres, teléfonos, correos" (quitar_contactos)
 from __future__ import annotations
 
 import re

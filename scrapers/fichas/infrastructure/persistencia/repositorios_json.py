@@ -1,4 +1,7 @@
 """Lectura del progreso v1 (solo lectura) y checkpoint propio de v2."""
+
+# Prompt IA (Claude Code), modificaciones de este archivo:
+#   "We are gonna run it in 4 separate machines" (un archivo de progreso por parte)
 from __future__ import annotations
 
 import json

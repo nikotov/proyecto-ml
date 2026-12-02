@@ -5,6 +5,10 @@ Fuente principal: el objeto JavaScript `avisoInfo` que la ficha trae embebido
 Respaldo: el HTML visible y regex sobre el texto, porque Navent cambia el markup
 seguido y es preferible un dato de una fuente secundaria a un hueco.
 """
+
+# Prompt IA (Claude Code), modificaciones de este archivo:
+#   "All data should have the location cords" (coordenadas de mapLatOf, visibilidad EXACT/ZONE)
+#   "No recolecten datos personales" (no extraer anunciante; descripción solo en memoria)
 from __future__ import annotations
 
 import base64

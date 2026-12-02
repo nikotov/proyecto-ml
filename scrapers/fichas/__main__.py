@@ -9,6 +9,11 @@ Ejemplos (desde la raíz del proyecto):
     python -m scrapers.fichas --parte 2/4                     # 2.ª de 4 máquinas (cada una hace 1/4)
     python -m scrapers.fichas --parte 2/4 --rapido            # lo mismo, ~3-4x más rápido
 """
+
+# Prompt IA (Claude Code), modificaciones de este archivo:
+#   "We are gonna run it in 4 separate machines" (--parte N/TOTAL)
+#   "Can we add an option so it is less careful?" (--rapido)
+#   "No evadan bloqueos" (sin proxy, código de salida 3 ante un bloqueo)
 from __future__ import annotations
 
 import argparse

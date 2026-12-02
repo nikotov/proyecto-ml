@@ -30,6 +30,12 @@ Examples
 Be polite: keep the delays, scrape only what the project needs, and check
 plusvalia.com/robots.txt and the site's terms before running at scale.
 """
+
+# Prompt IA (Claude Code), modificaciones de este archivo:
+#   "The scrapper only got like 80 results" (corregir la paginación: ?page=N)
+#   "It only works when I have the browser focused / in the same workspace" (Firefox en segundo plano)
+#   "Fix the scrapers" y "No evadan bloqueos... no recolecten datos personales" (quitar código
+#     anti-detección, detenerse ante bloqueos, robots.txt, no guardar anunciante ni descripción)
 from __future__ import annotations
 
 import argparse
@@ -48,6 +54,7 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from bs4 import BeautifulSoup
 
 from scrapers.fichas.domain.texto import quitar_contactos
+from scrapers.robots import RobotsNoDisponible, leer_robots, permitted
 
 BASE = "https://www.plusvalia.com"
 # Project folders (this file lives in <project>/scrapers/)
@@ -433,6 +440,12 @@ class Navegador:
             self.ctx.route("**/*", lambda r: r.abort()
                            if r.request.resource_type in ("image", "media", "font") else r.continue_())
         self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
+        # robots.txt is read once per run; without it the run does not start
+        try:
+            self.robots = leer_robots(self.ctx)
+        except RobotsNoDisponible as e:
+            self.close()
+            sys.exit(f"⛔ {e} No se continúa sin poder respetar robots.txt.")
 
     def _en_desafio(self) -> bool:
         try:
@@ -442,7 +455,11 @@ class Navegador:
         return any(m in title for m in CHALLENGE_TITLES)
 
     def get(self, url: str, wait_selector: str | None = None) -> tuple[int | None, str]:
+        if not permitted(url, self.robots):
+            raise Bloqueado(f"robots.txt no permite {url}")
         resp = self.page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+        if not permitted(self.page.url, self.robots):
+            raise Bloqueado(f"el portal redirigió a una ruta no permitida: {self.page.url}")
         status = resp.status if resp else None
         if self._en_desafio():
             limite = time.time() + self.espera_desafio

@@ -1,4 +1,8 @@
 """Aviso del listado (casa o departamento) y su fusión con la ficha."""
+
+# Prompt IA (Claude Code), modificaciones de este archivo:
+#   "Lets get apartments up to the rest of the db" (tipo_inmueble, antigüedad)
+#   "No recolecten datos personales" (sin anunciante ni descripción en la salida)
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, fields

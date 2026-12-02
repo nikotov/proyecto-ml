@@ -9,6 +9,9 @@
 #
 # Detached, so it survives closing the terminal:
 #   setsid nohup scrapers/correr_fichas.sh 2/4 > data/logs/fichas_$(date +%Y%m%d_%H%M).log 2>&1 &
+# Prompt IA (Claude Code): "Corre todas las fichas en tandas con pausas y luego consolida";
+# "repartir entre 4 máquinas" (parte como primer argumento); "no evadan bloqueos"
+# (si el scraper sale con código 3, no se lanza otra tanda).
 cd "$(dirname "$0")/.." || exit 1
 mkdir -p data/logs
 PARTE="${1:-}"

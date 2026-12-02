@@ -39,6 +39,12 @@ Usage (from the project root):
     python -m procesamiento.consolidar_datos
     python -m procesamiento.consolidar_datos --excel
 """
+
+# Prompt IA (Claude Code), modificaciones de este archivo:
+#   "Write the cleaning script and help me consolidate all into a single file"
+#   "Okay can we also get rid of duplicates" (deduplicación difusa sin encadenamiento)
+#   "Built area equal to land area should be missing"
+#   "Conteos antes/después de cada filtro, excluir terrenos y alquileres, sin datos personales"
 from __future__ import annotations
 
 import argparse
