@@ -1,136 +1,163 @@
-# Property prices: Cumbayá · Tumbaco · Puembo
+# Precio de viviendas en Cumbayá, Tumbaco y Puembo
 
-Houses and apartments for sale from **Plusvalia.com**, cleaned into one file for modelling:
-[`data/propiedades_plusvalia.csv`](data/propiedades_plusvalia.csv).
+**Proyecto ML 202610 · Grupo 8.** Integrantes: _(completar)_
 
-## Layout
+Predicción del **precio de oferta (USD)** de casas y departamentos en venta en Cumbayá, Tumbaco y Puembo
+(Quito, Ecuador), con datos propios extraídos de [plusvalia.com](https://www.plusvalia.com).
+
+**Informe principal (notebook ejecutable):**
+[![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/nikotov/proyecto-ml/blob/main/notebooks/proyecto_ml_grupo8.ipynb)
+· [`notebooks/proyecto_ml_grupo8.ipynb`](notebooks/proyecto_ml_grupo8.ipynb)
+
+**Resultados** (prueba de 489 propiedades, separada por grupos antes de cualquier ajuste; semilla 42):
+
+| Modelo | MAE CV 10×10 | MAE prueba | RMSE prueba | R² prueba |
+|---|---:|---:|---:|---:|
+| Mediana (línea base) | $236k | $227k | $401k | −0,11 |
+| ElasticNet | $104k | $93k | $197k | 0,73 |
+| **Random Forest (elegido)** | $92k | **$80k** | **$168k** | **0,81** |
+| HistGradientBoosting | $89k | $83k | $174k | 0,79 |
+
+Random Forest se eligió solo con la validación cruzada: HistGradientBoosting no fue significativamente mejor
+(t corregida de Nadeau–Bengio, p ≈ 0,09), y la regla prefiere el modelo más simple. La prueba se usó una sola vez.
+
+## Contenido
 
 ```
 proyecto-ml/
+├── notebooks/
+│   └── proyecto_ml_grupo8.ipynb     informe: EDA, t-SNE, modelos, CV, prueba de hipótesis, evaluación
 ├── scrapers/
-│   ├── listado_casas.py           1. houses from the search results pages
-│   ├── listado_departamentos.py   1. apartments from the search results pages
-│   ├── fichas/                    2. each listing's own page: coordinates, built area, description…
-│   └── correr_fichas.sh              runs step 2 in batches, then step 3
+│   ├── listado_casas.py             1. casas desde las páginas de resultados
+│   ├── listado_departamentos.py     1. departamentos desde las páginas de resultados
+│   ├── fichas/                      2. la ficha de cada aviso: coordenadas, áreas, amenidades…
+│   ├── robots.py                       lectura y cumplimiento de robots.txt (los tres scrapers)
+│   └── correr_fichas.sh                corre el paso 2 en tandas y luego el 3
 ├── procesamiento/
-│   └── consolidar_datos.py        3. merge, clean and de-duplicate into one file
+│   ├── anonimizar_crudos.py         quita datos personales de data/raw y data/interim
+│   ├── consolidar_datos.py          3. une, limpia, filtra y deduplica → un archivo
+│   └── preparar_modelado.py         4. tabla para el modelo (sin fuga del objetivo)
+├── docs/
+│   ├── extraccion.md                fuentes, URLs, fechas, ritmo, robots.txt, datos personales
+│   ├── procedencia_y_deduplicacion.md   filtros con conteos, casos ambiguos, deduplicación
+│   └── diccionario_datos.md         columnas, tipos, unidades, faltante vs. cero
 └── data/
-    ├── raw/        scraper progress (source of truth; the scrapers resume from here)
-    ├── interim/    each scraper's export (.csv / .xlsx)
-    ├── logs/       run logs (not in git)
-    └── propiedades_plusvalia.csv   ← final dataset
+    ├── raw/                         progreso de los scrapers (los scrapers continúan desde aquí)
+    ├── interim/                     exportación de cada scraper (.csv / .xlsx)
+    ├── reportes/                    conteos por filtro, cobertura, % faltantes
+    ├── propiedades_plusvalia.csv    ← dataset consolidado (una fila por propiedad)
+    └── dataset_modelado.csv         ← entrada del notebook
 ```
 
-## Setup (once)
+## Datos
+
+| | |
+|---|---|
+| Fuente | plusvalia.com (única), búsquedas de venta de casas y departamentos por zona |
+| Fechas de extracción | listados de casas 23 nov 2026; de departamentos 29 nov 2026; fichas 30 nov – 2 dic 2026 |
+| Filas | 2 505 avisos → **2 397 propiedades** (−7 alquileres/errores de precio, −3 terrenos, −98 duplicados) |
+| Cobertura | Cumbayá 1 275 · Tumbaco 886 · Puembo 236; 1 638 casas y 759 departamentos |
+
+Conteos por filtro, casos ambiguos y reglas de deduplicación:
+[`docs/procedencia_y_deduplicacion.md`](docs/procedencia_y_deduplicacion.md). Columnas y unidades:
+[`docs/diccionario_datos.md`](docs/diccionario_datos.md).
+
+## Reproducir
+
+### Solo el informe
+
+Abrir el notebook con el botón de Colab. Como el repositorio es privado, el notebook necesita **una** de estas dos opciones:
+
+1. **Token (recomendado):** crear un token de GitHub de solo lectura para este repositorio (*fine-grained token*,
+   permiso *Contents: Read-only*), guardarlo en Colab → 🔑 *Secrets* con el nombre `GH_TOKEN` y dar acceso al
+   notebook. La primera celda clona el repositorio.
+2. **Subir archivos:** sin token, la primera celda pide subir `data/dataset_modelado.csv` y los tres archivos de `data/reportes/`.
+
+Luego *Entorno de ejecución → Ejecutar todas*. Tarda unos 15–25 min en Colab (la validación cruzada 10×10 es la parte lenta).
+
+Localmente:
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-python -m playwright install firefox     # default browser for every scraper
+jupyter notebook notebooks/proyecto_ml_grupo8.ipynb
 ```
 
-Google Chrome also works (`--navegador chrome`) if it is installed.
+### Todo el pipeline (desde la extracción)
 
-## Run the pipeline
-
-All commands run from the project root, with the venv active.
+Desde la raíz del proyecto, con el entorno activo:
 
 ```bash
-# 1. Listings (fast: ~30-40 pages per zone). Both resume where they stopped.
+python -m playwright install firefox             # una vez: navegador de los scrapers
+
+# 1. Listados (~30-40 páginas por zona). Continúan donde quedaron.
 python -m scrapers.listado_casas
 python -m scrapers.listado_departamentos
 
-# 2. Detail pages for every listing that doesn't have one yet (slow: ~20 s each).
-python -m scrapers.fichas --limite 5          # quick test
-python -m scrapers.fichas                     # up to 500 per run; run again to continue
-scrapers/correr_fichas.sh                     # or: all of them in batches, then step 3
+# 2. Ficha de cada aviso que aún no la tenga (lento). Máx. 500 por ejecución; repetir para seguir.
+python -m scrapers.fichas --limite 5             # prueba
+python -m scrapers.fichas                        # o: scrapers/correr_fichas.sh  (tandas + paso 3)
 
-# 3. One clean file
-python -m procesamiento.consolidar_datos      # add --excel for an .xlsx copy
+# 3. Un solo archivo limpio, y la tabla del modelo
+python -m procesamiento.anonimizar_crudos
+python -m procesamiento.consolidar_datos         # --excel para una copia .xlsx
+python -m procesamiento.preparar_modelado
 ```
 
-### Splitting step 2 across several machines
-
-Each listing always falls in the same part (by its id), so machines never repeat each
-other's work. Each one saves to its own file, so pushing them to git doesn't conflict.
-
-1. Everyone pulls the same commit, so all machines have the same listings in `data/raw/`.
-2. Each machine runs its own part, for example on machine 2 of 4:
-   ```bash
-   scrapers/correr_fichas.sh 2/4                 # Linux/macOS: all batches of part 2
-   python -m scrapers.fichas --parte 2/4         # any OS: up to 500 pages; run again until 0 are pending
-   ```
-   Progress goes to `data/raw/fichas_progreso_parte2de4.json`.
-   Add `--rapido` (e.g. `scrapers/correr_fichas.sh 2/4 --rapido`) for ~20 min instead of
-   ~70 min per part: 1–2.5 s between pages, a short break every 100, and no images. If
-   Plusvalia blocks or asks for verification, the scraper stops; continue hours later
-   without `--rapido`.
-3. Each machine commits and pushes only its own `fichas_progreso_parteNde4.json`.
-4. Once all four are pulled onto one machine, combine them and rebuild the final file:
-   ```bash
-   python -m scrapers.fichas --solo-exportar      # reads fichas_progreso.json + every part file
-   python -m procesamiento.consolidar_datos
-   ```
-
-For a fresh monthly snapshot, run step 1 with `--desde-cero` (houses) or delete
-`data/raw/departamentos_listado_progreso.json` (apartments), then steps 2 and 3.
-
-A long run can be detached so it survives closing the terminal:
+**Repartir el paso 2 entre varias máquinas.** Cada aviso cae siempre en la misma parte (según su id), así que las
+máquinas no repiten trabajo y cada una guarda en su propio archivo:
 
 ```bash
-setsid nohup scrapers/correr_fichas.sh > data/logs/fichas_$(date +%Y%m%d_%H%M).log 2>&1 &
-tail -f data/logs/fichas_*.log
+scrapers/correr_fichas.sh 2/4                    # Linux/macOS: la parte 2 de 4, en tandas
+python -m scrapers.fichas --parte 2/4            # cualquier SO; repetir hasta 0 pendientes
 ```
 
-## The final dataset
+Cada máquina sube solo su `data/raw/fichas_progreso_parteNde4.json`. Con todos en una máquina:
+`python -m scrapers.fichas --solo-exportar` y luego el paso 3. `--rapido` acorta las pausas (1–2,5 s); si el sitio
+bloquea, la corrida se detiene igual.
 
-One row per property (houses and apartments). Duplicate listings of the same property
-are merged; the row that is kept lists the removed ids in `problemas`.
+Una corrida larga puede dejarse en segundo plano:
+`setsid nohup scrapers/correr_fichas.sh > data/logs/fichas_$(date +%Y%m%d_%H%M).log 2>&1 &`
 
-| Column | Meaning |
+## Extracción responsable
+
+| Qué hacen los scrapers | Por qué |
 |---|---|
-| `tipo_inmueble` | `Casa` or `Departamento` |
-| `area_total_m2` | Plusvalia's "m² tot.": **land** for a house, total listed area for an apartment |
-| `area_construida_m2` | built / covered area |
-| `latitud`, `longitud` | from the detail page; `coordenadas_exactas` = False for approximate pins |
-| `tiene_ficha` | the detail page was scraped |
-| `excluir` | True for rows not to use (rentals, typo prices) — filter with `df[~df.excluir]` |
-| `problemas` | what was wrong or changed in the row, e.g. `alicuota_usd_invalido (1 -> vacío)` |
+| Leen `robots.txt` al iniciar y no piden rutas no permitidas | Respetar las reglas del sitio |
+| 3–7 s aleatorios entre páginas, pausa de 1–2,5 min cada 25; máx. 500 páginas por ejecución | Poca carga sobre el sitio |
+| Sin proxies, sin ocultar la automatización, sin resolver CAPTCHA, sin iniciar sesión | El curso prohíbe evadir bloqueos, autenticación o CAPTCHA |
+| Ante HTTP 403/429/503 o una página de verificación, se detienen y guardan | Un bloqueo se respeta, no se reintenta |
+| No guardan el nombre del anunciante ni la descripción libre; enmascaran teléfonos y correos | No recolectar ni difundir datos personales |
+| El HTML se guarda solo fuera del repo; no hay capturas de pantalla; el repo es privado | No publicar páginas originales |
 
-The full list of cleaning rules is at the top of
-[`procesamiento/consolidar_datos.py`](procesamiento/consolidar_datos.py). `precio_m2_usd` is
-left out on purpose: it is computed from the price and would leak the target into a model.
+Detalles: [`docs/extraccion.md`](docs/extraccion.md).
 
-## Responsible extraction
+Se abre una ventana del navegador. Puede quedar en otro escritorio o detrás de otras ventanas (en Wayland/Sway,
+Firefox se abre con XWayland para eso). Cerrarla detiene la corrida; el progreso se conserva.
 
-The scrapers are polite and never try to get around the site's defences:
+**Si algo falla**
+* *"No se encontraron avisos"*: Plusvalía pudo cambiar sus URLs. Buscar la zona en plusvalia.com y pasar la URL con
+  `--urls` (casas). La página que falló queda en `data/debug/`.
+* *Solo la página 1 de cada zona*: cambió el formato de paginación (hoy `?page=N`); ver `page_url` en `scrapers/listado_casas.py`.
+* *Bloqueo o verificación*: la corrida se detiene a propósito. Esperar varias horas y volver a ejecutar con un ritmo más lento (`--delay 5 10`).
 
-| What they do | Why |
-|---|---|
-| Random 3–7 s between pages, 1–2.5 min break every 25 pages | Keep the load on the site low |
-| Max 500 pages per run; progress saved after every page | Big jobs are split, nothing is downloaded twice |
-| The apartments scraper reads `robots.txt` and skips disallowed paths | Respect the site's crawling rules |
-| No proxies, no hiding automation, no CAPTCHA solving | The course forbids evading blocks, authentication or CAPTCHA |
-| On HTTP 403/429/503 or a verification page, stop at once and save | A block is respected, not retried |
-| The advertiser's name is not collected; emails/phones are removed from descriptions | No personal data in the dataset |
+## Uso de IA
 
-Details, dates and request rates: [`docs/extraccion.md`](docs/extraccion.md).
+Parte del código y de la documentación se escribió con un asistente de IA (Claude Code, Anthropic). Los prompts
+usados están como comentarios `# Prompt IA:` al inicio de cada script y en las celdas del notebook.
 
-A browser window opens. It can sit on another workspace or behind other windows: the
-scrapers keep running at full speed (on Wayland/Sway, Firefox is started through XWayland
-for this). Don't close it; closing it stops the run (progress is kept).
+## Referencias
 
-## If something goes wrong
+Lista completa en formato IEEE en la sección 14 del notebook. Principales:
 
-- **"No se encontraron avisos"**: Plusvalia may have changed its URLs. Open plusvalia.com,
-  search the zone, copy the URL and pass it with `--urls` (houses). The page that failed is
-  saved in `data/debug/`.
-- **Only page 1 of each zone**: the paging format changed again (it is currently `?page=N`);
-  see `page_url` in `scrapers/listado_casas.py`.
-- **Blocked or asked for verification**: the run stops by design. Wait several hours before
-  running the same command again, with slower pacing (`--delay 5 10`).
+[1] F. Pedregosa *et al.*, "Scikit-learn: Machine learning in Python," *J. Mach. Learn. Res.*, vol. 12, pp. 2825–2830, 2011.
 
-## Good practice
+[2] C. Nadeau and Y. Bengio, "Inference for the generalization error," *Mach. Learn.*, vol. 52, no. 3, pp. 239–281, 2003.
 
-Keep the default pacing, scrape only what the project needs, and respect plusvalia.com's
-`robots.txt` and terms of use. Don't republish agents' phone numbers or other personal data.
+[3] L. van der Maaten and G. Hinton, "Visualizing data using t-SNE," *J. Mach. Learn. Res.*, vol. 9, pp. 2579–2605, 2008.
+
+[4] L. Breiman, "Random forests," *Mach. Learn.*, vol. 45, no. 1, pp. 5–32, 2001.
+
+[5] H. Zou and T. Hastie, "Regularization and variable selection via the elastic net," *J. Roy. Statist. Soc. B*, vol. 67, no. 2, pp. 301–320, 2005.
+
+[6] Plusvalía, "Casas y departamentos en venta en Cumbayá, Tumbaco y Puembo." [Online]. Available: https://www.plusvalia.com (accessed Nov. 23–Dec. 2, 2026).

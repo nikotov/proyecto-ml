@@ -1,5 +1,15 @@
+# Extracción y procesamiento
 playwright>=1.45
 beautifulsoup4>=4.12
 pandas>=2.0
 openpyxl>=3.1
 python-dotenv>=1.0
+
+# Modelado (notebook). Colab ya trae todo esto.
+numpy>=1.26
+scikit-learn>=1.4
+scipy>=1.11
+matplotlib>=3.8
+seaborn>=0.13
+jinja2>=3.1            # tablas con formato (pandas Styler)
+notebook>=7.0
