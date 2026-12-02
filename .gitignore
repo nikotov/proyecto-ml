@@ -1,0 +1,6 @@
+.venv
+.*
+!.gitignore
+__pycache__/
+data/logs/
+data/debug/

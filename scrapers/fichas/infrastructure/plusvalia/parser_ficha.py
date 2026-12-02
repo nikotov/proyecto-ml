@@ -15,8 +15,8 @@ import re
 
 from bs4 import BeautifulSoup
 
-from scraper_v2.domain.detalle_ficha import DetalleFicha, EstadoAviso
-from scraper_v2.domain.texto import (
+from scrapers.fichas.domain.detalle_ficha import DetalleFicha, EstadoAviso
+from scrapers.fichas.domain.texto import (
     coordenadas_validas, limpiar, parse_antiguedad, parse_dias_publicado, parse_dinero, parse_numero,
 )
 

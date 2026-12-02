@@ -8,8 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
-from scraper_v2.domain.casa import CasaListado
-from scraper_v2.domain.detalle_ficha import DetalleFicha
+from scrapers.fichas.domain.casa import CasaListado
+from scrapers.fichas.domain.detalle_ficha import DetalleFicha
 
 
 @dataclass

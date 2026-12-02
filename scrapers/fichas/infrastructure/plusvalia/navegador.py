@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from scraper_v2.domain.ports import PaginaObtenida
+from scrapers.fichas.domain.ports import PaginaObtenida
 
 # Títulos de las páginas de bloqueo / desafío de Cloudflare o del WAF
 TITULOS_DESAFIO = (
@@ -105,10 +105,11 @@ class Navegador:
     """Navegador de Playwright con perfil persistente (las cookies sobreviven entre ejecuciones)."""
 
     def __init__(self, perfil: Path, headless: bool = False, proxy: str | None = None,
-                 ligero: bool = False, navegador: str = "chrome") -> None:
+                 ligero: bool = False, navegador: str = "chrome", humano: bool = True) -> None:
         from playwright.sync_api import sync_playwright  # import diferido: --reparsear no lo necesita
 
         self.headless = headless
+        self.humano = humano  # False = sin scroll ni movimiento de mouse (modo --rapido)
         # En ventana visible, dar tiempo a resolver un captcha a mano
         self.espera_desafio = 20 if headless else 120
         perfil.mkdir(parents=True, exist_ok=True)
@@ -193,7 +194,8 @@ class Navegador:
                 self.page.wait_for_selector(wait_selector, timeout=15_000)
             except Exception:  # timeout: igual se guarda lo que haya cargado
                 pass
-        self._comportamiento_humano()
+        if self.humano:
+            self._comportamiento_humano()
         return PaginaObtenida(status=status, html=self.page.content(), url_final=self.page.url)
 
     def close(self) -> None:
