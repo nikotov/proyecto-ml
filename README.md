@@ -62,9 +62,9 @@ other's work. Each one saves to its own file, so pushing them to git doesn't con
    ```
    Progress goes to `data/raw/fichas_progreso_parte2de4.json`.
    Add `--rapido` (e.g. `scrapers/correr_fichas.sh 2/4 --rapido`) for ~20 min instead of
-   ~70 min per part: 1–2.5 s between pages, a short break every 100, no scrolling and no
-   images. It is easier to spot as a bot; if Plusvalia starts blocking, the scraper still
-   cools down and stops, and you can continue later without `--rapido`.
+   ~70 min per part: 1–2.5 s between pages, a short break every 100, and no images. If
+   Plusvalia blocks or asks for verification, the scraper stops; continue hours later
+   without `--rapido`.
 3. Each machine commits and pushes only its own `fichas_progreso_parteNde4.json`.
 4. Once all four are pulled onto one machine, combine them and rebuild the final file:
    ```bash
@@ -101,23 +101,24 @@ The full list of cleaning rules is at the top of
 [`procesamiento/consolidar_datos.py`](procesamiento/consolidar_datos.py). `precio_m2_usd` is
 left out on purpose: it is computed from the price and would leak the target into a model.
 
-## Avoiding IP blocks
+## Responsible extraction
 
-The scrapers behave like one person browsing:
+The scrapers are polite and never try to get around the site's defences:
 
 | What they do | Why |
 |---|---|
-| Real browser with a saved profile | Cloudflare's clearance cookie is reused, so you're challenged once, not every run |
-| Random 3–7 s between pages, 1–2.5 min break every 25 pages | Steady, fast request rates trigger blocks |
-| Scroll and move the mouse; visit pages in random order | A fixed, motionless crawl is easy to flag |
-| On HTTP 403/429/503 or a challenge, cool down 1 → 2 → 4 min | Backing off ends soft blocks |
-| If blocks continue, stop and save | Wait a few hours, then run the same command again |
+| Random 3–7 s between pages, 1–2.5 min break every 25 pages | Keep the load on the site low |
 | Max 500 pages per run; progress saved after every page | Big jobs are split, nothing is downloaded twice |
+| The apartments scraper reads `robots.txt` and skips disallowed paths | Respect the site's crawling rules |
+| No proxies, no hiding automation, no CAPTCHA solving | The course forbids evading blocks, authentication or CAPTCHA |
+| On HTTP 403/429/503 or a verification page, stop at once and save | A block is respected, not retried |
+| The advertiser's name is not collected; emails/phones are removed from descriptions | No personal data in the dataset |
+
+Details, dates and request rates: [`docs/extraccion.md`](docs/extraccion.md).
 
 A browser window opens. It can sit on another workspace or behind other windows: the
 scrapers keep running at full speed (on Wayland/Sway, Firefox is started through XWayland
-for this). Don't close it; closing it stops the run (progress is kept). If a captcha
-appears, solve it in that window; the scraper waits up to 2 minutes.
+for this). Don't close it; closing it stops the run (progress is kept).
 
 ## If something goes wrong
 
@@ -126,8 +127,8 @@ appears, solve it in that window; the scraper waits up to 2 minutes.
   saved in `data/debug/`.
 - **Only page 1 of each zone**: the paging format changed again (it is currently `?page=N`);
   see `page_url` in `scrapers/listado_casas.py`.
-- **Blocked by Cloudflare**: solve the captcha in the window, or wait a few hours and run the
-  same command again. Slower pacing: `--delay 5 10`.
+- **Blocked or asked for verification**: the run stops by design. Wait several hours before
+  running the same command again, with slower pacing (`--delay 5 10`).
 
 ## Good practice
 

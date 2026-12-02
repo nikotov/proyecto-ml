@@ -1,7 +1,6 @@
 """Caso de uso: completar los avisos del listado (casas y departamentos) con los datos de su ficha."""
 from __future__ import annotations
 
-import random
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -54,25 +53,22 @@ class EnriquecerCasasConFicha:
                 and (tipo is None or c.tipo_inmueble == tipo)
                 and (parte is None or int(c.id) % parte[1] == parte[0] - 1)]
 
-    def ejecutar(self, limite: int | None = None, semilla: int | None = None,
+    def ejecutar(self, limite: int | None = None,
                  tipo: str | None = None, parte: tuple[int, int] | None = None) -> ResumenEjecucion:
-        """Visita fichas pendientes en orden aleatorio.
+        """Visita las fichas pendientes, en orden de id.
 
         Las excepciones de bloqueo/límite de la infraestructura se propagan; lo visitado
         hasta ese momento ya quedó guardado.
 
         Args:
             limite: Máximo de fichas a visitar en esta corrida (None = todas).
-            semilla: Semilla del orden aleatorio (para reproducir una prueba).
 
         Returns:
             Resumen de la corrida.
         """
         if self.fuente is None:
             raise ValueError("Se necesita una FuentePaginas para visitar fichas.")
-        pendientes = self.pendientes(tipo, parte)
-        # orden aleatorio: un recorrido secuencial fijo es fácil de detectar como bot
-        random.Random(semilla).shuffle(pendientes)
+        pendientes = sorted(self.pendientes(tipo, parte), key=lambda c: c.id)
         self.resumen.pendientes_al_inicio = len(pendientes)
         if limite is not None:
             pendientes = pendientes[:limite]

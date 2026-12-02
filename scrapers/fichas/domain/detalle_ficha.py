@@ -44,4 +44,3 @@ class DetalleFicha:
     ubicacion_visibilidad: str = ""
     fecha_publicacion: str = ""  # ISO, del sitio
     publicado_hace_dias: int | None = None
-    anunciante: str = ""

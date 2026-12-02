@@ -33,6 +33,9 @@ for tanda in 1 2 3 4 5; do
   n=$(pendientes); echo "=== $(date '+%F %T') tanda $tanda: $n pendientes ${PARTE:+(parte $PARTE)}"
   [ "$n" -eq 0 ] && break
   .venv/bin/python -u -m scrapers.fichas "${OPC[@]}" --max-solicitudes 450
+  if [ $? -eq 3 ]; then  # the site blocked or asked for verification: stop, never retry
+    echo "=== $(date '+%F %T') bloqueado: se detiene sin insistir"; break
+  fi
   [ "$(pendientes)" -eq 0 ] && break
   echo "=== $(date '+%F %T') pausa de 30 min"; sleep 1800
 done

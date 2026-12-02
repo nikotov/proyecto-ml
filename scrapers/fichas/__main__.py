@@ -43,13 +43,12 @@ def _args(argv: list[str] | None) -> argparse.Namespace:
                    help="Repartir entre varias máquinas: esta hace la parte N de TOTAL (p. ej. 2/4). "
                         "Guarda en su propio archivo, fichas_progreso_parteNdeTOTAL.json")
     p.add_argument("--limite", type=int, default=None, help="Máximo de fichas a visitar (prueba)")
-    p.add_argument("--semilla", type=int, default=None, help="Semilla del orden aleatorio")
     p.add_argument("--reparsear", action="store_true", help="Re-parsear el HTML del caché, sin navegador")
     p.add_argument("--solo-exportar", action="store_true", help="Solo regenerar el CSV")
-    g = p.add_argument_group("anti-bloqueo")
+    g = p.add_argument_group("ritmo y navegador")
     g.add_argument("--rapido", action="store_true",
-                   help="Menos cuidadoso, ~3-4x más rápido: pausas de 1-2.5 s, pausa larga de 20-40 s cada "
-                        "100 fichas, sin scroll y sin imágenes. Si el sitio bloquea, el enfriamiento sigue igual")
+                   help="Pausas más cortas (1-2.5 s; pausa larga de 20-40 s cada 100 fichas) y sin imágenes. "
+                        "Como siempre, si el sitio bloquea la corrida se detiene")
     g.add_argument("--delay", nargs=2, type=float, default=None, metavar=("MIN", "MAX"),
                    help="Segundos aleatorios entre fichas (por defecto 3 7; con --rapido 1 2.5)")
     g.add_argument("--pausa-cada", type=int, default=None,
@@ -57,7 +56,6 @@ def _args(argv: list[str] | None) -> argparse.Namespace:
     g.add_argument("--max-solicitudes", type=int, default=500)
     g.add_argument("--headless", action="store_true")
     g.add_argument("--navegador", default="firefox", choices=["chrome", "firefox"])
-    g.add_argument("--proxy")
     g.add_argument("--ligero", action="store_true", help="No descargar imágenes ni fuentes")
     return p.parse_args(argv)
 
@@ -75,17 +73,22 @@ def main(argv: list[str] | None = None) -> int:
     avisos = RepositorioAvisos(RepositorioCasasV1(cfg.listado_casas), RepositorioDepartamentos(cfg.listado_departamentos))
     caso = EnriquecerCasasConFicha(avisos, detalles, cache, ParserFichaPlusvalia())
 
+    codigo = 0
     if args.reparsear:
         print(f"Re-parseadas {caso.reparsear_desde_cache()} fichas desde {cfg.html_cache_dir}")
     elif not args.solo_exportar:
-        _visitar(caso, cfg, args)
+        codigo = _visitar(caso, cfg, args)
 
     df = exportar_csv(caso.filas_dataset(solo_con_ficha=True), cfg.salida_csv)
     print(f"\n✔ {len(df)} avisos con ficha en {cfg.salida_csv}: {df.tipo_inmueble.value_counts().to_dict()}")
-    return 0
+    return codigo
 
 
-def _visitar(caso: EnriquecerCasasConFicha, cfg: Config, args: argparse.Namespace) -> None:
+# Código de salida cuando el sitio bloquea: correr_fichas.sh lo usa para no seguir con otra tanda.
+SALIDA_BLOQUEADO = 3
+
+
+def _visitar(caso: EnriquecerCasasConFicha, cfg: Config, args: argparse.Namespace) -> int:
     # Import diferido: --reparsear y --solo-exportar no necesitan Playwright
     from scrapers.fichas.infrastructure.plusvalia.navegador import (
         Bloqueado, FuentePlusvalia, LimiteAlcanzado, Navegador, Ritmo,
@@ -96,19 +99,21 @@ def _visitar(caso: EnriquecerCasasConFicha, cfg: Config, args: argparse.Namespac
                   pausa_cada=args.pausa_cada if args.pausa_cada is not None else (100 if rapido else 25),
                   pausa_larga=(20.0, 40.0) if rapido else (60.0, 150.0),
                   max_solicitudes=args.max_solicitudes)
-    nav = Navegador(cfg.perfil_navegador(args.navegador), headless=args.headless, proxy=args.proxy,
-                    ligero=args.ligero or rapido, navegador=args.navegador, humano=not rapido)
+    nav = Navegador(cfg.perfil_navegador(args.navegador), headless=args.headless,
+                    ligero=args.ligero or rapido, navegador=args.navegador)
     if rapido:
-        print("Modo rápido: pausas cortas, sin scroll ni imágenes.")
+        print("Modo rápido: pausas cortas y sin imágenes.")
     caso.fuente = FuentePlusvalia(nav, ritmo)
     print(f"Caché HTML: {cfg.html_cache_dir}")
     try:
-        caso.ejecutar(limite=args.limite, semilla=args.semilla, tipo=TIPOS[args.tipo], parte=args.parte)
+        caso.ejecutar(limite=args.limite, tipo=TIPOS[args.tipo], parte=args.parte)
         print("\n✓ Corrida terminada.")
     except LimiteAlcanzado as e:
         print(f"\n⏸ {e} Progreso guardado. Vuelve a ejecutar para continuar.")
     except Bloqueado as e:
-        print(f"\n⛔ El sitio sigue bloqueando ({e}). Progreso guardado; espera unas horas antes de reintentar.")
+        print(f"\n⛔ El sitio bloqueó o pidió verificación ({e}); se detuvo sin insistir. "
+              "Progreso guardado; no se evade el bloqueo, vuelve a ejecutar solo horas después.")
+        return SALIDA_BLOQUEADO
     except KeyboardInterrupt:
         print("\nInterrumpido — lo visitado ya está guardado.")
     finally:
@@ -121,6 +126,7 @@ def _visitar(caso: EnriquecerCasasConFicha, cfg: Config, args: argparse.Namespac
             print(f"HTML promedio: {sum(r.bytes_crudos) / r.visitadas / 1e3:.0f} KB crudo → "
                   f"{sum(r.bytes_disco) / r.visitadas / 1e3:.0f} KB gzip")
             print(f"Proyección para {total} fichas: {crudo_mb:.0f} MB crudo → {disco_mb:.0f} MB en disco")
+    return 0
 
 
 if __name__ == "__main__":

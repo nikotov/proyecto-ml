@@ -34,7 +34,6 @@ class CasaListado:
     precio_m2_usd: float | None = None
     caracteristicas: str = ""
     descripcion: str = ""
-    anunciante: str = ""
     imagen: str = ""
     latitud: float | None = None
     longitud: float | None = None
@@ -56,7 +55,8 @@ class CasaListado:
 
 
 # Columnas del dataset final, en orden. `precio_m2_usd` se excluye a propósito:
-# se calcula con el precio y filtraría la variable objetivo al modelo.
+# se calcula con el precio y filtraría la variable objetivo al modelo. Tampoco van el
+# anunciante ni la descripción libre (datos personales).
 #
 # area_terreno_m2 es lo que Plusvalía llama "m² tot.": el terreno en casas y el área
 # total del aviso (con terrazas) en departamentos.
@@ -68,7 +68,7 @@ COLUMNAS_SALIDA = [
     "area_terreno_m2", "area_construida_m2",
     "habitaciones", "banos", "medios_banos", "parqueaderos", "pisos",
     "antiguedad_anios", "a_estrenar", "fecha_publicacion", "publicado_hace_dias",
-    "caracteristicas_ficha", "amenidades", "descripcion", "anunciante",
+    "caracteristicas_ficha", "amenidades",
     "fecha_scraping", "fecha_detalle",
 ]
 
@@ -134,8 +134,6 @@ def fusionar(casa: CasaListado, detalle: DetalleFicha | None, fecha_detalle: str
                                 else d.get("publicado_hace_dias")),
         "caracteristicas_ficha": d.get("caracteristicas_ficha", ""),
         "amenidades": d.get("amenidades", ""),
-        "descripcion": preferir("descripcion", casa.descripcion),
-        "anunciante": preferir("anunciante", casa.anunciante),
         "fecha_scraping": casa.fecha_scraping,
         "fecha_detalle": fecha_detalle,
     }

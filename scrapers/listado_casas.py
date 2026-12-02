@@ -7,18 +7,16 @@ Uses a real browser because Plusvalia sits behind Cloudflare, which blocks plain
 With --navegador firefox: Playwright's Firefox build.
 Results are written to CSV and Excel.
 
-How it avoids IP blocks
------------------------
-* Persistent browser profile: Cloudflare's clearance cookie is reused between runs,
-  so you are challenged once instead of on every run.
-* Human pacing: random 3-7 s between pages, a 1-2.5 min break every 25 pages,
-  scrolling and mouse movement on each page, random order of searches/listings.
-* Block detection + exponential backoff: on HTTP 403/429/503 or an unsolved
-  challenge it cools down (1, 2, 4 min) and slows itself; if blocks persist it
-  stops, instead of hammering the site and getting the IP banned for longer.
+Responsible extraction
+----------------------
+* Low request rate: random 3-7 s between pages and a 1-2.5 min break every 25 pages.
+* No evasion: the browser does not hide that it is automated, uses no proxies and
+  never solves or bypasses a CAPTCHA. On HTTP 403/429/503 or a verification page
+  the run stops at once and saves its progress.
 * Request budget per run (--max-solicitudes) and automatic resume: progress is
   saved after every page, so re-running the same command continues where it stopped.
-* Optional --proxy and --ligero (skip images/fonts to cut traffic).
+* Only public listing data is kept; the advertiser's name is not collected.
+* --ligero skips images and fonts to cut traffic.
 
 Examples
 --------
@@ -45,9 +43,11 @@ import time
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlparse, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
+
+from scrapers.fichas.domain.texto import quitar_contactos
 
 BASE = "https://www.plusvalia.com"
 # Project folders (this file lives in <project>/scrapers/)
@@ -98,7 +98,6 @@ class Casa:
     precio_m2_usd: float | None = None
     caracteristicas: str = ""
     descripcion: str = ""
-    anunciante: str = ""
     imagen: str = ""
     latitud: float | None = None
     longitud: float | None = None
@@ -209,11 +208,9 @@ def parse_card(card, zona: str, operacion: str) -> Casa | None:
     # The card's first heading is the price; take the first title-like text that isn't one.
     titulo = next((t for t in (clean(el.get_text(" ")) for el in card.select(
         '[data-qa="POSTING_CARD_TITLE"], [class*="postingTitle" i], h2, h3, [class*="title" i]'))
-        if t and not re.match(r"(?:USD|US\$|\$)\s*[\d.,]", t)), "") or descripcion[:120]
+        if t and not re.match(r"(?:USD|US\$|\$)\s*[\d.,]", t)), "") or quitar_contactos(descripcion)[:120]
 
-    pub = card.select_one('[data-qa="POSTING_CARD_PUBLISHER"] img, [class*="publisher" i] img')
-    if pub is not None and (pub.get("alt") or "").strip().lower() in ("logo publisher", "logo", ""):
-        pub = None  # generic alt text, not the advertiser's name (the detail page has it)
+    # The advertiser's name is not collected: it is often a person's name (personal data).
     img = card.select_one("img[src*='http'], img[data-src]")
 
     casa = Casa(
@@ -228,8 +225,9 @@ def parse_card(card, zona: str, operacion: str) -> Casa | None:
         ubicacion=ubicacion,
         direccion=direccion,
         caracteristicas=features_txt,
-        descripcion=descripcion,
-        anunciante=(pub.get("alt") or "") if pub else "",
+        # free text is not kept (it can hold names and phone numbers); its numbers are
+        # read by parse_features below
+        descripcion="",
         imagen=(img.get("src") or img.get("data-src") or "") if img else "",
     )
     for k, v in parse_features(features_txt or full_text).items():
@@ -308,12 +306,7 @@ def parse_detail_page(html: str) -> dict:
             if geo and "latitud" not in out:
                 out["latitud"] = parse_number(str(geo.get("latitude")))
                 out["longitud"] = parse_number(str(geo.get("longitude")))
-            if item.get("description") and "descripcion" not in out:
-                out["descripcion"] = clean(item["description"])
-
-    desc = _first_text(soup, ["#longDescription", '[data-qa="POSTING_DESCRIPTION"]', "#reactDescription"])
-    if desc:
-        out["descripcion"] = desc
+    # The free-text description is not kept: it can hold names and phone numbers.
     feats = soup.select("#section-icon-features-property li, [id*='features' i] li")
     if feats:
         feat_txt = " | ".join(clean(li.get_text(" ")) for li in feats)
@@ -322,7 +315,7 @@ def parse_detail_page(html: str) -> dict:
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 
-# -------------------------------------------------------------- anti-blocking
+# ------------------------------------------------- blocks and request pacing
 
 # Page titles shown by Cloudflare / WAF block and challenge pages
 CHALLENGE_TITLES = (
@@ -366,27 +359,12 @@ class LimiteAlcanzado(Exception):
     """The per-run request budget is used up."""
 
 
-def proxy_config(proxy: str | None) -> dict | None:
-    """'http://user:pass@host:port' -> Playwright proxy dict."""
-    if not proxy:
-        return None
-    u = urlparse(proxy if "://" in proxy else f"http://{proxy}")
-    server = f"{u.scheme}://{u.hostname}" + (f":{u.port}" if u.port else "")
-    cfg = {"server": server}
-    if u.username:
-        cfg["username"] = unquote(u.username)
-    if u.password:
-        cfg["password"] = unquote(u.password)
-    return cfg
-
-
 class Ritmo:
-    """Request pacing: random delays, periodic long breaks, slowing down after blocks."""
+    """Request pacing: random delays and periodic long breaks."""
 
     def __init__(self, delay=(3.0, 7.0), pausa_cada=25, pausa_larga=(60.0, 150.0), max_solicitudes=500):
         self.delay, self.pausa_cada, self.pausa_larga = delay, pausa_cada, pausa_larga
         self.max_solicitudes = max_solicitudes
-        self.factor = 1.0  # grows after blocks, shrinks slowly after successes
         self.solicitudes = 0
 
     def antes_de_solicitud(self):
@@ -397,42 +375,32 @@ class Ritmo:
                 t = random.uniform(*self.pausa_larga)
                 print(f"  … pausa larga de {t:.0f} s para no saturar el sitio")
             else:
-                t = random.uniform(*self.delay) * self.factor
+                t = random.uniform(*self.delay)
             time.sleep(t)
         self.solicitudes += 1
-
-    def exito(self):
-        self.factor = max(1.0, self.factor * 0.85)
-
-    def bloqueo(self, intento: int) -> float:
-        """Slow every later request down and return how long to cool off now."""
-        self.factor = min(self.factor * 2, 8.0)
-        return 60 * (2 ** intento) * random.uniform(0.8, 1.2)
 
 
 class Navegador:
     """Playwright browser with a persistent profile (cookies survive between runs)."""
 
-    def __init__(self, headless=False, perfil: Path | None = None, proxy=None,
-                 ligero=False, espera_desafio: float | None = None, navegador: str = "chrome"):
+    def __init__(self, headless=False, perfil: Path | None = None,
+                 ligero=False, navegador: str = "chrome"):
         from playwright.sync_api import sync_playwright  # imported lazily
 
         self.headless = headless
         self.navegador = navegador
         # Chrome and Firefox profiles are not compatible, so each gets its own folder
         perfil = perfil or PROYECTO / f".perfil_{navegador}"
-        # In a visible window, give the user time to solve a captcha by hand
-        self.espera_desafio = espera_desafio or (20 if headless else 120)
+        # Cloudflare's automatic "checking your browser" page clears by itself in a few
+        # seconds; anything still there after this is a block and the run stops.
+        self.espera_desafio = 20
         self._pw = sync_playwright().start()
         opts = dict(
             headless=headless,
             locale="es-EC",
             timezone_id="America/Guayaquil",
-            viewport={"width": random.choice((1280, 1366, 1440, 1536)),
-                      "height": random.choice((768, 800, 864, 900))},
+            viewport={"width": 1366, "height": 800},
         )
-        if proxy:
-            opts["proxy"] = proxy_config(proxy)
         if navegador == "firefox":
             # Playwright drives its own Firefox build (installed with
             # `python -m playwright install firefox`), not the Firefox on your PC.
@@ -443,8 +411,7 @@ class Navegador:
             try:
                 self.ctx = self._pw.firefox.launch_persistent_context(
                     str(perfil),
-                    firefox_user_prefs={"dom.webdriver.enabled": False, "useAutomationExtension": False,
-                                        **FIREFOX_SIN_THROTTLING},
+                    firefox_user_prefs=FIREFOX_SIN_THROTTLING,
                     **opts,
                 )
             except Exception as e:
@@ -453,18 +420,14 @@ class Navegador:
                     sys.exit("Falta Firefox de Playwright. Instálalo con:  python -m playwright install firefox")
                 raise
         else:
-            opts["args"] = ["--disable-blink-features=AutomationControlled",
-                            # keep working at full speed when the window is in the background
+            opts["args"] = [# keep working at full speed when the window is in the background
                             "--disable-background-timer-throttling",
                             "--disable-backgrounding-occluded-windows",
                             "--disable-renderer-backgrounding"]
-            try:  # the user's real Google Chrome has the most ordinary fingerprint
+            try:  # the installed Google Chrome, else Playwright's Chromium
                 self.ctx = self._pw.chromium.launch_persistent_context(str(perfil), channel="chrome", **opts)
             except Exception:
                 self.ctx = self._pw.chromium.launch_persistent_context(str(perfil), **opts)
-        self.ctx.add_init_script(
-            "try { Object.defineProperty(navigator, 'webdriver', {get: () => undefined}) } catch (e) {}"
-        )
         self.ctx.add_init_script(PAGINA_SIEMPRE_VISIBLE)
         if ligero:  # fewer requests and less bandwidth per page
             self.ctx.route("**/*", lambda r: r.abort()
@@ -478,28 +441,17 @@ class Navegador:
             return True
         return any(m in title for m in CHALLENGE_TITLES)
 
-    def _comportamiento_humano(self):
-        try:
-            for _ in range(random.randint(2, 5)):
-                self.page.mouse.wheel(0, random.randint(300, 900))
-                time.sleep(random.uniform(0.3, 1.2))
-            self.page.mouse.move(random.randint(100, 1000), random.randint(100, 700), steps=random.randint(5, 15))
-        except Exception:
-            pass
-
     def get(self, url: str, wait_selector: str | None = None) -> tuple[int | None, str]:
         resp = self.page.goto(url, wait_until="domcontentloaded", timeout=60_000)
         status = resp.status if resp else None
         if self._en_desafio():
-            if not self.headless:
-                print("  ⚠ Verificación anti-bots. Si ves un captcha en la ventana, resuélvelo…")
             limite = time.time() + self.espera_desafio
             while self._en_desafio() and time.time() < limite:
                 time.sleep(2)
             if self._en_desafio():
-                raise Bloqueado("verificación de Cloudflare sin resolver")
+                raise Bloqueado("el portal pidió una verificación de acceso")
             self.page.wait_for_load_state("domcontentloaded")
-            status = 200  # the challenge passed; the page behind it loaded
+            status = 200  # the automatic check cleared; the page behind it loaded
         if status == 429:
             raise Bloqueado("HTTP 429 (demasiadas solicitudes)")
         if status in (403, 503):
@@ -509,7 +461,6 @@ class Navegador:
                 self.page.wait_for_selector(wait_selector, timeout=15_000)
             except Exception:
                 pass
-        self._comportamiento_humano()
         return status, self.page.content()
 
     def close(self):
@@ -520,22 +471,14 @@ class Navegador:
 
 
 def obtener(nav, ritmo: Ritmo, url: str, wait_selector: str | None = None, reintentos: int = 3):
-    """Fetch with pacing and backoff. Raises Bloqueado if the site keeps refusing."""
+    """Fetch with pacing. A block stops the run at once (Bloqueado); only network
+    errors are retried."""
     from playwright.sync_api import Error as PlaywrightError
 
     for intento in range(reintentos + 1):
         ritmo.antes_de_solicitud()
         try:
-            res = nav.get(url, wait_selector)
-            ritmo.exito()
-            return res
-        except Bloqueado as e:
-            if intento == reintentos:
-                raise
-            espera = ritmo.bloqueo(intento)
-            print(f"  ⚠ Bloqueo detectado ({e}). Enfriando {espera / 60:.1f} min "
-                  f"(intento {intento + 1}/{reintentos})…")
-            time.sleep(espera)
+            return nav.get(url, wait_selector)
         except PlaywrightError as e:  # timeouts, connection resets
             if "has been closed" in str(e):  # the user closed the browser window
                 raise KeyboardInterrupt from e
@@ -645,7 +588,6 @@ def scrape_search(nav, ritmo: Ritmo, prog: Progreso, url: str, zona: str, operac
 
 def scrape_detalles(nav, ritmo: Ritmo, prog: Progreso):
     pendientes = [c for k, c in prog.casas.items() if c.url and k not in prog.detalles]
-    random.shuffle(pendientes)  # a fixed sequential crawl pattern is easy to spot
     print(f"\nVisitando {len(pendientes)} avisos para detalles "
           f"({len(prog.detalles)} ya visitados antes)…")
     for i, c in enumerate(pendientes, 1):
@@ -691,18 +633,17 @@ def main(argv=None):
     p.add_argument("--salida", default=str(DATA / "interim" / "casas_listado"),
                    help="Prefijo de los archivos .csv y .xlsx de salida")
     p.add_argument("--desde-html", type=Path, help="Carpeta con páginas .html guardadas a mano (sin navegador)")
-    g = p.add_argument_group("anti-bloqueo")
+    g = p.add_argument_group("ritmo y navegador")
     g.add_argument("--delay", nargs=2, type=float, default=[3.0, 7.0], metavar=("MIN", "MAX"),
                    help="Segundos aleatorios entre páginas (por defecto 3 7)")
     g.add_argument("--pausa-cada", type=int, default=25, help="Pausa larga (1-2.5 min) cada N páginas; 0 = nunca")
     g.add_argument("--max-solicitudes", type=int, default=500,
                    help="Máximo de páginas por ejecución; vuelve a ejecutar para continuar. 0 = sin límite")
-    g.add_argument("--headless", action="store_true", help="Ocultar la ventana (Cloudflare bloquea más)")
+    g.add_argument("--headless", action="store_true", help="Ocultar la ventana")
     g.add_argument("--navegador", default="firefox", choices=["chrome", "firefox"],
                    help="Navegador a usar (por defecto firefox)")
     g.add_argument("--perfil", type=Path, default=None,
                    help="Carpeta del perfil del navegador (por defecto .perfil_chrome o .perfil_firefox)")
-    g.add_argument("--proxy", help="Proxy opcional, ej. http://usuario:clave@host:puerto")
     g.add_argument("--ligero", action="store_true", help="No descargar imágenes ni fuentes")
     g.add_argument("--progreso", type=Path, default=DATA / "raw" / "casas_listado_progreso.json")
     g.add_argument("--desde-cero", action="store_true", help="Ignorar el progreso guardado")
@@ -724,11 +665,10 @@ def main(argv=None):
                      for u in args.urls]
     else:
         busquedas = [(search_url(op, slug), ZONAS[slug], op) for slug in args.zonas for op in ops]
-    random.shuffle(busquedas)
 
     prog = Progreso(args.progreso, reiniciar=args.desde_cero)
     ritmo = Ritmo(delay=tuple(args.delay), pausa_cada=args.pausa_cada, max_solicitudes=args.max_solicitudes)
-    nav = Navegador(headless=args.headless, perfil=args.perfil, proxy=args.proxy, ligero=args.ligero,
+    nav = Navegador(headless=args.headless, perfil=args.perfil, ligero=args.ligero,
                     navegador=args.navegador)
     try:
         for url, zona, op in busquedas:
@@ -740,9 +680,9 @@ def main(argv=None):
     except LimiteAlcanzado as e:
         print(f"\n⏸ {e} Progreso guardado. Ejecuta el mismo comando más tarde para continuar.")
     except Bloqueado as e:
-        print(f"\n⛔ El sitio sigue bloqueando ({e}). Progreso guardado en {args.progreso}.\n"
-              "   Espera unas horas antes de volver a ejecutar el mismo comando; continuará donde quedó.\n"
-              "   Insistir ahora solo alarga el bloqueo.")
+        print(f"\n⛔ El sitio bloqueó o pidió verificación ({e}); se detuvo sin insistir.\n"
+              f"   Progreso guardado en {args.progreso}. No se intenta evadir el bloqueo:\n"
+              "   vuelve a ejecutar solo más tarde (horas), con el mismo comando.")
     except KeyboardInterrupt:
         print("\nInterrumpido — guardando lo obtenido hasta ahora…")
     finally:

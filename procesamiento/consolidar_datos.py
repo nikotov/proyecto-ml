@@ -8,11 +8,22 @@ Inputs (nothing is modified):
 
 Output:
     data/propiedades_plusvalia.csv           one row per property, houses and apartments
+    data/reportes/conteos_filtros.csv        rows before/after each filter (for the report)
+    data/reportes/cobertura.csv              usable rows by zone and type
+    data/reportes/faltantes.csv              % missing per column, by type
 
 Duplicate listings are removed (see `marcar_duplicados`); the copy that is kept
 lists the removed ids in `problemas`. No other row is deleted: rows that should
 not be used get excluir=True, and `problemas` says, for every row, what was wrong
 or what was changed (separated by "; "). For analysis use:  df[~df.excluir]
+
+Scope (course spec): houses and apartments for sale, priced in USD, in Cumbayá,
+Tumbaco and Puembo. Land (terrenos), rentals and listings outside the sector are
+excluded, and the reason is recorded in `problemas`.
+
+No personal data: neither the advertiser's name nor the free-text description is
+kept (descriptions often carry agents' names and phone numbers); any contact detail
+left in titles or addresses is replaced by a placeholder.
 
 Column notes
     area_total_m2       what Plusvalia calls "m² tot.": the LAND for a house, the
@@ -37,23 +48,27 @@ from pathlib import Path
 
 import pandas as pd
 
+from scrapers.fichas.domain.texto import quitar_contactos
+
 PROYECTO = Path(__file__).resolve().parents[1]
 INTERIM = PROYECTO / "data" / "interim"
 CASAS = INTERIM / "casas_listado.csv"
 DEPARTAMENTOS = INTERIM / "departamentos_listado.csv"
 FICHAS = INTERIM / "fichas.csv"
 SALIDA = PROYECTO / "data" / "propiedades_plusvalia.csv"
+REPORTES = PROYECTO / "data" / "reportes"
+FUENTE = "plusvalia.com"
 
 COLUMNAS = [
-    "id", "url", "tipo_inmueble", "operacion", "zona", "precio_usd", "alicuota_usd",
+    "id", "fuente", "url", "tipo_inmueble", "operacion", "zona", "precio_usd", "alicuota_usd",
     "area_total_m2", "area_construida_m2", "habitaciones", "banos", "medios_banos",
     "parqueaderos", "pisos", "antiguedad_anios", "a_estrenar",
     "latitud", "longitud", "coordenadas_exactas", "direccion",
-    "titulo", "descripcion", "amenidades", "anunciante",
+    "titulo", "amenidades",
     "fecha_publicacion", "publicado_hace_dias", "fecha_scraping",
     "tiene_ficha", "excluir", "problemas",
 ]
-DATOS = COLUMNAS[:COLUMNAS.index("fecha_scraping")]  # the columns that describe the property
+DATOS = COLUMNAS[COLUMNAS.index("tipo_inmueble"):COLUMNAS.index("fecha_scraping")]  # describe the property
 
 # Rough centres of each zone (median of the exact pins). A pin more than
 # MAX_KM from all three is somewhere else (Quito city, Valle de los Chillos...).
@@ -64,6 +79,12 @@ PIN_COMPARTIDO = 15
 
 # Below this the "price" is a monthly rent or a typo (cheapest real sale ~ $60k).
 PRECIO_MINIMO_VENTA = 20_000
+
+# Land listed as a house/apartment. The title must START with terreno/lote (a title
+# like "Casa con amplio terreno" is a house) and must not mention a dwelling
+# ("Terreno con casa de 348 m²" is a house sold with its land: kept, see docs).
+TITULO_TERRENO = r"^\s*(?:venta\s+de\s+|se\s+vende\s+)?(?:terreno|lote)s?\b"
+TITULO_VIVIENDA = r"\b(?:casa|departamento|depto|suite|vivienda|villa)\b"
 
 # Two listings are the same property when they have the same type and price,
 # bedrooms/bathrooms that don't contradict each other, and either areas within
@@ -114,7 +135,7 @@ def cargar_listados() -> pd.DataFrame:
         "zona": c["zona_busqueda"], "precio_usd": c["precio_usd"], "alicuota_usd": c["alicuota_usd"],
         "area_total_m2": c["area_total_m2"], "area_construida_m2": c["area_construida_m2"],
         "habitaciones": c["habitaciones"], "banos": c["banos"], "parqueaderos": c["parqueaderos"],
-        "direccion": c["direccion"], "descripcion": c["descripcion"],
+        "direccion": c["direccion"],
         "fecha_scraping": c["fecha_scraping"],
     })
     d = pd.read_csv(DEPARTAMENTOS)
@@ -150,10 +171,9 @@ def unir_fichas(lis: pd.DataFrame) -> pd.DataFrame:
 
     # the detail page's price is newer, unless it failed to parse (e.g. $1)
     precio_ficha_ok = ficha & (m["precio_usd_f"] >= PRECIO_MINIMO_VENTA)
-    anunciante = de_ficha("anunciante").replace("logo publisher", None)  # image alt text, not a name
 
     df = pd.DataFrame({
-        "id": m["id"], "url": m["url"], "tipo_inmueble": m["tipo_inmueble"],
+        "id": m["id"], "fuente": FUENTE, "url": m["url"], "tipo_inmueble": m["tipo_inmueble"],
         "operacion": m["operacion"], "zona": m["zona"],
         "precio_usd": m["precio_usd_f"].where(precio_ficha_ok, m["precio_usd"]),
         "alicuota_usd": de_ficha("alicuota_usd_f", "alicuota_usd"),
@@ -172,9 +192,7 @@ def unir_fichas(lis: pd.DataFrame) -> pd.DataFrame:
         "coordenadas_exactas": m["ubicacion_visibilidad"].map({"EXACT": True, "ZONE": False}).astype("boolean"),
         "direccion": de_ficha("direccion_ficha", "direccion"),
         "titulo": de_ficha("titulo"),
-        "descripcion": de_ficha("descripcion_f", "descripcion"),
         "amenidades": de_ficha("amenidades"),
-        "anunciante": anunciante,
         "fecha_publicacion": de_ficha("fecha_publicacion"),
         "publicado_hace_dias": de_ficha("publicado_hace_dias"),
         "fecha_scraping": de_ficha("fecha_detalle", "fecha_scraping"),
@@ -199,23 +217,51 @@ def km_al_centro_mas_cercano(lat, lon) -> float:
                for a, b in CENTROS.values())
 
 
+# Exclusion filters, in the order they are applied and reported (conteos_filtros.csv).
+# A row is counted under the first filter that removes it.
+FILTROS = [
+    ("no_es_venta", "Solo operación de venta"),
+    ("sin_precio_usd", "Con precio en USD"),
+    ("precio_no_es_venta", f"Precio ≥ ${PRECIO_MINIMO_VENTA:,} (fuera alquileres y errores)"),
+    ("terreno", "Sin terrenos"),
+    ("fuera_del_sector", "Dentro del sector (Cumbayá, Tumbaco, Puembo)"),
+]
+
+
+def es_terreno(df: pd.DataFrame) -> pd.Series:
+    """Land listings filed as a house or apartment (see TITULO_TERRENO)."""
+    titulo = df["titulo"].fillna("")
+    return (titulo.str.contains(TITULO_TERRENO, case=False)
+            & ~titulo.str.contains(TITULO_VIVIENDA, case=False))
+
+
 def limpiar(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     notas = df["_notas"]
-    excluir = pd.Series(False, index=df.index)
+    motivo = pd.Series("", index=df.index)  # first filter that excludes the row
     casa = df["tipo_inmueble"].eq("Casa")
 
     def nota(mask, texto):
         for i in df.index[mask]:
             notas[i].append(texto(i) if callable(texto) else texto)
 
-    # 1. rentals / typos in the price
+    def excluye(mask, filtro, texto):
+        nota(mask, texto)
+        motivo[mask & motivo.eq("")] = filtro
+
+    # 1. scope: sale only, USD price, no rentals, no land, inside the sector
+    excluye(df["operacion"].ne("venta"), "no_es_venta",
+            lambda i: f"no_es_venta (operación {df.at[i, 'operacion']})")
+    excluye(df["precio_usd"].isna(), "sin_precio_usd", "sin_precio_usd (sin precio o en otra moneda)")
     m = df["precio_usd"] < PRECIO_MINIMO_VENTA
-    nota(m, lambda i: f"precio_no_es_venta ({df.at[i, 'precio_usd']:,.0f}: alquiler o error)")
-    excluir |= m
-    m = df["descripcion"].str.contains(r"\b(?:arriendo|alquiler|en renta|renta/venta)\b",
-                                       case=False, na=False) & ~excluir
-    nota(m, "descripcion_menciona_renta (revisar)")
+    excluye(m, "precio_no_es_venta", lambda i: f"precio_no_es_venta ({df.at[i, 'precio_usd']:,.0f}: alquiler o error)")
+    excluye(es_terreno(df), "terreno", "terreno (el aviso es de un terreno, no de una vivienda)")
+    excluye(~df["zona"].isin(CENTROS), "fuera_del_sector",
+            lambda i: f"fuera_del_sector (zona {df.at[i, 'zona']})")
+    excluir = motivo.ne("")
+    m = df["titulo"].str.contains(r"\b(?:arriendo|alquiler|en renta|renta/venta)\b",
+                                  case=False, na=False) & ~excluir
+    nota(m, "titulo_menciona_renta (revisar)")
 
     # 2. impossible values -> NaN
     for col, tipo, lo, hi in RANGOS:
@@ -256,8 +302,11 @@ def limpiar(df: pd.DataFrame) -> pd.DataFrame:
          lambda i: f"aviso_antiguo ({int(df.at[i, 'publicado_hace_dias'])} días publicado)")
 
     # 5. text and formats
-    for col in ["titulo", "descripcion", "direccion", "amenidades", "anunciante"]:
+    for col in ["titulo", "direccion", "amenidades"]:
         df[col] = df[col].map(arreglar_texto)
+    # no personal data: contact details written into the text are masked
+    for col in ["titulo", "direccion"]:
+        df[col] = df[col].map(lambda s: quitar_contactos(s) if isinstance(s, str) else s)
     # all scrape dates are Ecuador local time: "2026-11-29T00:24:37-05:00" -> "2026-11-29 00:24"
     df["fecha_scraping"] = df["fecha_scraping"].astype(str).str.replace("T", " ").str[:16]
     for col in ["habitaciones", "banos", "medios_banos", "parqueaderos", "pisos",
@@ -267,6 +316,7 @@ def limpiar(df: pd.DataFrame) -> pd.DataFrame:
         df[col] = df[col].map({True: True, False: False, "True": True, "False": False}).astype("boolean")
 
     df["excluir"] = excluir
+    df["_motivo"] = motivo
     return df
 
 
@@ -365,6 +415,31 @@ def resumen(df: pd.DataFrame):
     print(tipos.value_counts().rename_axis(None).to_string())
 
 
+def conteos(df: pd.DataFrame, duplicados: pd.Series) -> pd.DataFrame:
+    """Rows before and after each filter, in the order they are applied."""
+    filas, n = [("Avisos de venta en los listados (ids únicos)", len(df), len(df), 0)], len(df)
+    for filtro, paso in FILTROS:
+        quitadas = int(df["_motivo"].eq(filtro).sum())
+        filas.append((paso, n, n - quitadas, quitadas))
+        n -= quitadas
+    quitadas = int(duplicados.sum())
+    filas.append(("Sin duplicados (misma propiedad en varios avisos)", n, n - quitadas, quitadas))
+    return pd.DataFrame(filas, columns=["paso", "filas_antes", "filas_despues", "eliminadas"])
+
+
+def guardar_reportes(df: pd.DataFrame, pasos: pd.DataFrame, carpeta: Path) -> None:
+    carpeta.mkdir(parents=True, exist_ok=True)
+    pasos.to_csv(carpeta / "conteos_filtros.csv", index=False, encoding="utf-8")
+    u = df[~df.excluir]
+    cobertura = (u.groupby(["zona", "tipo_inmueble"]).size().unstack(fill_value=0)
+                 .assign(Total=lambda x: x.sum(axis=1)))
+    cobertura.loc["Total"] = cobertura.sum()
+    cobertura.to_csv(carpeta / "cobertura.csv", encoding="utf-8")
+    faltantes = (u[DATOS].isna().groupby(u["tipo_inmueble"]).mean().T * 100).round(1)
+    faltantes["Total"] = (u[DATOS].isna().mean() * 100).round(1)
+    faltantes.rename_axis("columna").to_csv(carpeta / "faltantes.csv", encoding="utf-8")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="Limpia y consolida los datos de Plusvalia en un solo archivo")
     p.add_argument("--salida", type=Path, default=SALIDA)
@@ -375,17 +450,19 @@ def main(argv=None):
     assert not lis["id"].duplicated().any(), "the same id appears in houses and apartments"
     df = limpiar(unir_fichas(lis))
     duplicados = marcar_duplicados(df)
+    pasos = conteos(df, duplicados)
     df = df[~duplicados].reset_index(drop=True)
     df["problemas"] = df["_notas"].map("; ".join)
     df = df[COLUMNAS]
-    print(f"{duplicados.sum()} duplicados eliminados")
+    print(pasos.to_string(index=False))
 
     args.salida.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(args.salida, index=False, encoding="utf-8-sig")  # utf-8-sig so Excel shows tildes
     if args.excel:
         df.to_excel(args.salida.with_suffix(".xlsx"), index=False)
+    guardar_reportes(df, pasos, REPORTES)
     resumen(df)
-    print(f"\n✔ Guardado en {args.salida}")
+    print(f"\n✔ Guardado en {args.salida} (reportes en {REPORTES})")
 
 
 if __name__ == "__main__":
