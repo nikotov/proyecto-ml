@@ -1,8 +1,8 @@
-# scraper_v2 — fichas de casas (Plusvalía)
+# scrapers/fichas — fichas de casas y departamentos (Plusvalía)
 
 ## Propósito
 
-Completa las casas que el scraper v1 sacó del listado (`progreso_scraper.json`) visitando la **ficha** de cada una, para obtener lo que el listado no trae:
+Completa los avisos que sacaron los scrapers de listado (`data/raw/casas_listado_progreso.json` y `data/raw/departamentos_listado_progreso.json`) visitando la **ficha** de cada uno, para obtener lo que el listado no trae:
 
 - coordenadas (`latitud`, `longitud`) y si el pin es exacto (`ubicacion_visibilidad = EXACT`)
 - **m² de construcción** (`area_construida_m2`) separados del terreno (`area_terreno_m2`)
@@ -15,19 +15,19 @@ El HTML de cada ficha se guarda comprimido (`.html.gz`, ~110 KB c/u, ~190 MB par
 
 ```mermaid
 flowchart LR
-    V1[progreso_scraper.json<br/>listado v1] --> UC[EnriquecerCasasConFicha]
-    UC -->|FuentePaginas| NAV[Chrome + ritmo anti-bloqueo]
+    V1[data/raw/*_listado_progreso.json<br/>casas y departamentos] --> UC[EnriquecerCasasConFicha]
+    UC -->|FuentePaginas| NAV[Firefox/Chrome + ritmo anti-bloqueo]
     NAV --> CACHE[(HTML .gz<br/>fuera de OneDrive)]
     CACHE --> P[ParserFichaPlusvalia<br/>avisoInfo JSON → HTML → regex]
-    P --> DET[(detalles_fichas.json)]
-    DET --> CSV[data/casas_detalle.csv]
+    P --> DET[(data/raw/fichas_progreso.json)]
+    DET --> CSV[data/interim/fichas.csv]
 ```
 
 Estructura (hexagonal):
 
 ```text
-scraper_v2/
-├── domain/            # CasaListado, DetalleFicha, fusión, parseo de texto, puertos (sin I/O)
+scrapers/fichas/
+├── domain/            # CasaListado (casa o departamento), DetalleFicha, fusión, parseo de texto, puertos (sin I/O)
 ├── application/       # caso de uso EnriquecerCasasConFicha
 ├── infrastructure/
 │   ├── plusvalia/     # navegador (Playwright) + parser de la ficha
@@ -38,35 +38,35 @@ scraper_v2/
 
 ## Setup
 
-```bash
-pip install -r scraper_v2/requirements.txt
-```
-
-Usa el Google Chrome instalado. Si no hay Chrome: `python -m playwright install chromium`.
+Ver el README de la raíz (`pip install -r requirements.txt` y `python -m playwright install firefox`).
+Por defecto usa Firefox de Playwright; `--navegador chrome` usa el Google Chrome instalado.
 
 ## Variables de entorno
 
-Todas opcionales (ver `.env.example`; copiar a `scraper_v2/.env`). Rutas relativas se resuelven desde la raíz del proyecto.
+Todas opcionales (ver `.env.example`; copiar a `scrapers/fichas/.env`). Rutas relativas se resuelven desde la raíz del proyecto.
 
 | Variable | Default | Qué es |
 |---|---|---|
-| `PROGRESO_V1_PATH` | `progreso_scraper.json` | Listado de v1 (solo lectura) |
-| `DETALLES_JSON_PATH` | `scraper_v2/data/detalles_fichas.json` | Checkpoint de fichas visitadas |
+| `LISTADO_CASAS_PATH` | `data/raw/casas_listado_progreso.json` | Listado de casas (solo lectura) |
+| `LISTADO_DEPARTAMENTOS_PATH` | `data/raw/departamentos_listado_progreso.json` | Listado de departamentos (solo lectura) |
+| `DETALLES_JSON_PATH` | `data/raw/fichas_progreso.json` | Checkpoint de fichas visitadas |
 | `HTML_CACHE_DIR` | `~/scraping_cache/plusvalia_casas/html` | HTML crudo comprimido — **fuera de OneDrive** |
-| `PERFIL_NAVEGADOR_DIR` | `~/scraping_cache/plusvalia_casas/perfil_chrome` | Perfil de Chrome (cookie de Cloudflare) — **fuera de OneDrive** |
-| `SALIDA_CSV_PATH` | `scraper_v2/data/casas_detalle.csv` | Dataset final |
+| `PERFIL_NAVEGADOR_DIR` | `~/scraping_cache/plusvalia_casas` | Carpeta de perfiles; se usa `perfil_firefox/` o `perfil_chrome/` (cookie de Cloudflare) — **fuera de OneDrive**. Si tu `.env` apuntaba a `.../perfil_chrome`, quítale esa última parte |
+| `SALIDA_CSV_PATH` | `data/interim/fichas.csv` | Casas y departamentos con su ficha |
 
 ## Cómo correr
 
 Desde la raíz del proyecto:
 
 ```bash
-python -m scraper_v2 --limite 5 --semilla 42   # prueba
-python -m scraper_v2                           # todas las pendientes (máx. 500 por corrida; repetir para seguir)
-python -m scraper_v2 --reparsear               # tras mejorar el parser: re-lee el caché, sin navegador
-python -m scraper_v2 --solo-exportar           # regenerar el CSV
+python -m scrapers.fichas --limite 5 --semilla 42        # prueba
+python -m scrapers.fichas --tipo departamentos --limite 5 # prueba solo con departamentos
+python -m scrapers.fichas                                # todas las pendientes (máx. 500 por corrida; repetir para seguir)
+python -m scrapers.fichas --reparsear                    # tras mejorar el parser: re-lee el caché, sin navegador
+python -m scrapers.fichas --solo-exportar                # regenerar el CSV
+scrapers/correr_fichas.sh                                # todas en tandas de 450 y luego consolida
 ```
 
-Se abre una ventana de Chrome; si aparece un captcha, resolverlo ahí. Ctrl+C en cualquier momento: lo visitado ya quedó guardado. Opciones anti-bloqueo iguales a v1 (`--delay`, `--pausa-cada`, `--max-solicitudes`, `--ligero`, `--proxy`).
+Se abre una ventana del navegador (puede quedar en otro escritorio); si aparece un captcha, resolverlo ahí. Ctrl+C en cualquier momento: lo visitado ya quedó guardado. Opciones anti-bloqueo iguales a v1 (`--delay`, `--pausa-cada`, `--max-solicitudes`, `--ligero`, `--proxy`).
 
 `precio_m2_usd` no se exporta a propósito: se calcula con el precio y filtraría la variable objetivo al modelo.

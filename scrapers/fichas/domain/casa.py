@@ -1,21 +1,23 @@
-"""Casa del listado (scrape v1) y su fusión con la ficha."""
+"""Aviso del listado (casa o departamento) y su fusión con la ficha."""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime
 
-from scraper_v2.domain.detalle_ficha import DetalleFicha
+from scrapers.fichas.domain.detalle_ficha import DetalleFicha
 
 
 @dataclass
 class CasaListado:
-    """Casa tal como la guardó el scraper v1 a partir de la página de resultados.
+    """Aviso (casa o departamento) tal como lo guardó un scraper de listado.
 
-    Se conservan los nombres de v1 para poder leer `progreso_scraper.json` sin conversión.
+    Se conservan los nombres de scrapers/listado_casas.py para leer su progreso sin conversión;
+    los departamentos se adaptan en el repositorio.
     """
 
     id: str = ""
     url: str = ""
+    tipo_inmueble: str = "Casa"
     zona_busqueda: str = ""
     operacion: str = ""
     titulo: str = ""  # en v1 contiene el precio (bug del selector); la ficha lo reemplaza
@@ -36,6 +38,7 @@ class CasaListado:
     imagen: str = ""
     latitud: float | None = None
     longitud: float | None = None
+    antiguedad_anios: int | None = None  # solo lo trae el listado de departamentos
     fecha_scraping: str = ""
 
     @classmethod
@@ -54,8 +57,11 @@ class CasaListado:
 
 # Columnas del dataset final, en orden. `precio_m2_usd` se excluye a propósito:
 # se calcula con el precio y filtraría la variable objetivo al modelo.
+#
+# area_terreno_m2 es lo que Plusvalía llama "m² tot.": el terreno en casas y el área
+# total del aviso (con terrazas) en departamentos.
 COLUMNAS_SALIDA = [
-    "id", "url", "zona_busqueda", "operacion", "estado_aviso",
+    "id", "url", "tipo_inmueble", "zona_busqueda", "operacion", "estado_aviso",
     "titulo", "precio_usd", "alicuota_usd",
     "direccion", "direccion_ficha",
     "latitud", "longitud", "coordenadas_fuente", "ubicacion_visibilidad",
@@ -97,6 +103,7 @@ def fusionar(casa: CasaListado, detalle: DetalleFicha | None, fecha_detalle: str
     fila = {
         "id": casa.id,
         "url": casa.url,
+        "tipo_inmueble": casa.tipo_inmueble,
         "zona_busqueda": casa.zona_busqueda,
         "operacion": casa.operacion,
         "estado_aviso": d.get("estado_aviso", ""),
@@ -118,7 +125,7 @@ def fusionar(casa: CasaListado, detalle: DetalleFicha | None, fecha_detalle: str
         "medios_banos": d.get("medios_banos"),
         "parqueaderos": preferir("parqueaderos", casa.parqueaderos),
         "pisos": d.get("pisos"),
-        "antiguedad_anios": d.get("antiguedad_anios"),
+        "antiguedad_anios": preferir("antiguedad_anios", casa.antiguedad_anios),
         "a_estrenar": d.get("a_estrenar"),
         "fecha_publicacion": d.get("fecha_publicacion", ""),
         # la fecha exacta gana al texto "Publicado hace más de 1 año", que es solo una cota

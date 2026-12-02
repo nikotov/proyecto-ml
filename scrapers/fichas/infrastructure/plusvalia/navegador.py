@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from scraper_v2.domain.ports import PaginaObtenida
+from scrapers.fichas.domain.ports import PaginaObtenida
 
 # Títulos de las páginas de bloqueo / desafío de Cloudflare o del WAF
 TITULOS_DESAFIO = (

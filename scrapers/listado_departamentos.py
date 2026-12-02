@@ -13,6 +13,7 @@ import argparse
 import base64
 import csv
 import json
+import os
 import re
 import sys
 import time
@@ -27,6 +28,8 @@ from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup
 
 BASE = "https://www.plusvalia.com"
+PROYECTO = Path(__file__).resolve().parents[1]
+DATA = PROYECTO / "data"
 ZONAS = {"cumbaya": "Cumbayá", "tumbaco": "Tumbaco", "puembo": "Puembo"}
 LISTING = re.compile(r"^/propiedades/[^?#]+-(\d{5,})\.html$")
 CARD_SELECTORS = (
@@ -437,13 +440,37 @@ def offline(folder, zones):
     return list(items.values())
 
 
+def launch(pw, navegador):
+    """Opens the browser. Firefox runs at full speed with its window in the background
+    (another workspace, covered or unfocused); see scrapers/listado_casas.py."""
+    from scrapers.listado_casas import FIREFOX_SIN_THROTTLING, PAGINA_SIEMPRE_VISIBLE
+
+    if navegador == "firefox":
+        env = None
+        if os.environ.get("WAYLAND_DISPLAY") and os.environ.get("DISPLAY"):
+            env = {**os.environ, "MOZ_ENABLE_WAYLAND": "0", "GDK_BACKEND": "x11"}
+        try:
+            browser = pw.firefox.launch(headless=False, env=env, firefox_user_prefs=FIREFOX_SIN_THROTTLING)
+        except Exception as error:
+            if "Executable doesn't exist" in str(error):
+                raise StopRun("Falta Firefox de Playwright. Instálalo con:  python -m playwright install firefox")
+            raise
+    else:
+        browser = pw.chromium.launch(channel="chrome", headless=False, args=[
+            "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
+            "--disable-renderer-backgrounding"])
+    context = browser.new_context(locale="es-EC", timezone_id="America/Guayaquil")
+    context.add_init_script(PAGINA_SIEMPRE_VISIBLE)
+    return browser, context
+
+
 def online(args, state_path, state):
     from playwright.sync_api import Error, sync_playwright
 
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="chrome", headless=False)
+        browser, context = launch(pw, args.navegador)
         try:
-            nav = Browser(browser.new_context(locale="es-EC"), args.pausa, pausa_cada=args.pausa_cada,
+            nav = Browser(context, args.pausa, pausa_cada=args.pausa_cada,
                           read_robots=not args.sin_robots)
             visited = set(state["paginas"])
             fingerprints = state.setdefault("huellas_paginas", {})
@@ -528,7 +555,11 @@ def main():
     parser.add_argument("--max-detalles", type=int, help="Limitar fichas pendientes en una ejecución")
     parser.add_argument("--pausa", type=float, default=5.0, help="Segundos mínimos entre páginas")
     parser.add_argument("--pausa-cada", type=int, default=25, help="Consultas entre pausas de al menos 60 segundos")
-    parser.add_argument("--salida", type=Path, default=Path("departamentos_plusvalia"))
+    parser.add_argument("--salida", type=Path, default=DATA / "interim" / "departamentos_listado",
+                        help="Prefijo de los archivos .csv y .xlsx de salida")
+    parser.add_argument("--progreso", type=Path, default=DATA / "raw" / "departamentos_listado_progreso.json")
+    parser.add_argument("--navegador", default="firefox", choices=["firefox", "chrome"],
+                        help="Navegador (por defecto firefox; chrome usa el Google Chrome instalado)")
     parser.add_argument("--desde-html", type=Path, help="Carpeta de HTML autorizado con una subcarpeta por zona")
     parser.add_argument("--sin-robots", action="store_true", help="Omitir la lectura de robots.txt")
     args = parser.parse_args()
@@ -543,7 +574,7 @@ def main():
         if args.desde_html:
             export(args.salida, offline(args.desde_html, args.zonas))
             return 0
-        state_path = Path(str(args.salida) + "_progreso.json")
+        state_path = args.progreso
         state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {"paginas": [], "detalles": [], "datos": {}}
         if args.solo_detalles and not state["datos"]:
             raise StopRun(f"No hay anuncios guardados en {state_path}.")

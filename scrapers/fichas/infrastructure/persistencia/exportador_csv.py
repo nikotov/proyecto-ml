@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from scraper_v2.domain.casa import COLUMNAS_SALIDA
+from scrapers.fichas.domain.casa import COLUMNAS_SALIDA
 
 
 def exportar_csv(filas: list[dict], ruta: Path) -> pd.DataFrame:

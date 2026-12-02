@@ -1,13 +1,13 @@
-"""Caso de uso: completar las casas del listado v1 con los datos de su ficha."""
+"""Caso de uso: completar los avisos del listado (casas y departamentos) con los datos de su ficha."""
 from __future__ import annotations
 
 import random
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from scraper_v2.domain.casa import CasaListado, fusionar
-from scraper_v2.domain.detalle_ficha import EstadoAviso
-from scraper_v2.domain.ports import CacheHtml, FuentePaginas, ParserFicha, RepositorioCasas, RepositorioDetalles
+from scrapers.fichas.domain.casa import CasaListado, fusionar
+from scrapers.fichas.domain.detalle_ficha import EstadoAviso
+from scrapers.fichas.domain.ports import CacheHtml, FuentePaginas, ParserFicha, RepositorioCasas, RepositorioDetalles
 
 
 @dataclass
@@ -40,13 +40,22 @@ class EnriquecerCasasConFicha:
         self.casas, self.detalles, self.cache, self.parser, self.fuente = casas, detalles, cache, parser, fuente
         self.resumen = ResumenEjecucion()
 
-    def pendientes(self) -> list[CasaListado]:
-        """Casas en venta con URL que aún no tienen ficha registrada."""
+    def pendientes(self, tipo: str | None = None, parte: tuple[int, int] | None = None) -> list[CasaListado]:
+        """Avisos en venta con URL que aún no tienen ficha registrada.
+
+        Args:
+            tipo: "Casa" o "Departamento" para limitar; None = todos.
+            parte: (n, total) para repartir el trabajo entre máquinas: cada aviso cae
+                siempre en la misma parte según su id, así ninguna repite el de otra.
+        """
         hechos = self.detalles.obtenidos()
         return [c for c in self.casas.listar()
-                if c.url and c.id and c.operacion == "venta" and c.id not in hechos]
+                if c.url and c.id and c.operacion == "venta" and c.id not in hechos
+                and (tipo is None or c.tipo_inmueble == tipo)
+                and (parte is None or int(c.id) % parte[1] == parte[0] - 1)]
 
-    def ejecutar(self, limite: int | None = None, semilla: int | None = None) -> ResumenEjecucion:
+    def ejecutar(self, limite: int | None = None, semilla: int | None = None,
+                 tipo: str | None = None, parte: tuple[int, int] | None = None) -> ResumenEjecucion:
         """Visita fichas pendientes en orden aleatorio.
 
         Las excepciones de bloqueo/límite de la infraestructura se propagan; lo visitado
@@ -61,7 +70,7 @@ class EnriquecerCasasConFicha:
         """
         if self.fuente is None:
             raise ValueError("Se necesita una FuentePaginas para visitar fichas.")
-        pendientes = self.pendientes()
+        pendientes = self.pendientes(tipo, parte)
         # orden aleatorio: un recorrido secuencial fijo es fácil de detectar como bot
         random.Random(semilla).shuffle(pendientes)
         self.resumen.pendientes_al_inicio = len(pendientes)
@@ -79,7 +88,7 @@ class EnriquecerCasasConFicha:
             self.resumen.bytes_disco.append(disco)
             if detalle.estado_aviso == EstadoAviso.NO_DISPONIBLE:
                 self.resumen.no_disponibles += 1
-            print(f"  {i}/{len(pendientes)} id={casa.id} [{detalle.estado_aviso}] "
+            print(f"  {i}/{len(pendientes)} {casa.tipo_inmueble} id={casa.id} [{detalle.estado_aviso}] "
                   f"construida={detalle.area_construida_m2} terreno={detalle.area_terreno_m2} "
                   f"lat={detalle.latitud} lon={detalle.longitud} antig={detalle.antiguedad_anios} "
                   f"html={crudo / 1e3:.0f}KB→{disco / 1e3:.0f}KB")

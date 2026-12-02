@@ -22,12 +22,12 @@ How it avoids IP blocks
 
 Examples
 --------
-    python scraper_casas.py                                   # houses for sale, 3 zones
-    python scraper_casas.py --operacion ambos --detalles      # sale + rent, visit each listing
-    python scraper_casas.py --zonas cumbaya --max-paginas 3   # quick test
-    python scraper_casas.py --urls "https://www.plusvalia.com/<your-filtered-search>.html"
-    python scraper_casas.py --desde-html paginas_guardadas/   # parse pages saved by hand
-    python scraper_casas.py --desde-cero                      # ignore saved progress
+    python -m scrapers.listado_casas                          # houses for sale, 3 zones
+    python -m scrapers.listado_casas --operacion ambos        # sale + rent, visit each listing
+    python -m scrapers.listado_casas --zonas cumbaya --max-paginas 3  # quick test
+    python -m scrapers.listado_casas --urls "https://www.plusvalia.com/<your-filtered-search>"
+    python -m scrapers.listado_casas --desde-html paginas_guardadas/  # parse pages saved by hand
+    python -m scrapers.listado_casas --desde-cero             # ignore saved progress
 
 Be polite: keep the delays, scrape only what the project needs, and check
 plusvalia.com/robots.txt and the site's terms before running at scale.
@@ -50,6 +50,9 @@ from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlparse, urlsp
 from bs4 import BeautifulSoup
 
 BASE = "https://www.plusvalia.com"
+# Project folders (this file lives in <project>/scrapers/)
+PROYECTO = Path(__file__).resolve().parents[1]
+DATA = PROYECTO / "data"
 
 # Label -> URL slug used by Plusvalia ("casas-en-venta-en-<slug>.html")
 ZONAS = {
@@ -203,9 +206,14 @@ def parse_card(card, zona: str, operacion: str) -> Casa | None:
     ubicacion = _first_text(card, ['[data-qa="POSTING_CARD_LOCATION"]', '[class*="location" i]'])
     direccion = _first_text(card, ['[class*="postingAddress" i]', '[class*="address" i]'])
     descripcion = _first_text(card, ['[data-qa="POSTING_CARD_DESCRIPTION"]', '[class*="description" i]'])
-    titulo = _first_text(card, ["h2", "h3", '[class*="title" i]']) or descripcion[:120]
+    # The card's first heading is the price; take the first title-like text that isn't one.
+    titulo = next((t for t in (clean(el.get_text(" ")) for el in card.select(
+        '[data-qa="POSTING_CARD_TITLE"], [class*="postingTitle" i], h2, h3, [class*="title" i]'))
+        if t and not re.match(r"(?:USD|US\$|\$)\s*[\d.,]", t)), "") or descripcion[:120]
 
     pub = card.select_one('[data-qa="POSTING_CARD_PUBLISHER"] img, [class*="publisher" i] img')
+    if pub is not None and (pub.get("alt") or "").strip().lower() in ("logo publisher", "logo", ""):
+        pub = None  # generic alt text, not the advertiser's name (the detail page has it)
     img = card.select_one("img[src*='http'], img[data-src]")
 
     casa = Casa(
@@ -412,7 +420,7 @@ class Navegador:
         self.headless = headless
         self.navegador = navegador
         # Chrome and Firefox profiles are not compatible, so each gets its own folder
-        perfil = perfil or Path(f".perfil_{navegador}")
+        perfil = perfil or PROYECTO / f".perfil_{navegador}"
         # In a visible window, give the user time to solve a captcha by hand
         self.espera_desafio = espera_desafio or (20 if headless else 120)
         self._pw = sync_playwright().start()
@@ -591,7 +599,7 @@ def page_url(url: str, page: int) -> str:
 
 
 def scrape_search(nav, ritmo: Ritmo, prog: Progreso, url: str, zona: str, operacion: str,
-                  max_pages: int, debug_dir: Path = Path("debug")):
+                  max_pages: int, debug_dir: Path = DATA / "debug"):
     estado = prog.busquedas.setdefault(url, {"ultima_pagina": 0, "terminada": False, "ids": []})
     if estado["terminada"]:
         print(f"  ✓ [{zona} · {operacion}] ya completada en una ejecución anterior")
@@ -610,7 +618,7 @@ def scrape_search(nav, ritmo: Ritmo, prog: Progreso, url: str, zona: str, operac
         nuevas = [c for c in casas if clave(c) not in vistos]
         print(f"  [{zona} · {operacion}] página {page}: HTTP {status}, {len(casas)} avisos, {len(nuevas)} nuevos")
         if page == 1 and not casas:
-            debug_dir.mkdir(exist_ok=True)
+            debug_dir.mkdir(parents=True, exist_ok=True)
             dump = debug_dir / f"sin_resultados_{zona}_{operacion}.html"
             dump.write_text(html, encoding="utf-8")
             print(f"  ! No se encontraron avisos. HTML guardado en {dump} para revisar.\n"
@@ -680,7 +688,8 @@ def main(argv=None):
     p.add_argument("--urls", nargs="+", help="URLs de búsqueda de Plusvalia (reemplaza --zonas)")
     p.add_argument("--max-paginas", type=int, default=50)
     p.add_argument("--detalles", action="store_true", help="Visitar cada aviso (coordenadas, descripción completa)")
-    p.add_argument("--salida", default=f"casas_valle_{datetime.now():%Y%m%d}")
+    p.add_argument("--salida", default=str(DATA / "interim" / "casas_listado"),
+                   help="Prefijo de los archivos .csv y .xlsx de salida")
     p.add_argument("--desde-html", type=Path, help="Carpeta con páginas .html guardadas a mano (sin navegador)")
     g = p.add_argument_group("anti-bloqueo")
     g.add_argument("--delay", nargs=2, type=float, default=[3.0, 7.0], metavar=("MIN", "MAX"),
@@ -689,13 +698,13 @@ def main(argv=None):
     g.add_argument("--max-solicitudes", type=int, default=500,
                    help="Máximo de páginas por ejecución; vuelve a ejecutar para continuar. 0 = sin límite")
     g.add_argument("--headless", action="store_true", help="Ocultar la ventana (Cloudflare bloquea más)")
-    g.add_argument("--navegador", default="chrome", choices=["chrome", "firefox"],
-                   help="Navegador a usar (por defecto chrome)")
+    g.add_argument("--navegador", default="firefox", choices=["chrome", "firefox"],
+                   help="Navegador a usar (por defecto firefox)")
     g.add_argument("--perfil", type=Path, default=None,
                    help="Carpeta del perfil del navegador (por defecto .perfil_chrome o .perfil_firefox)")
     g.add_argument("--proxy", help="Proxy opcional, ej. http://usuario:clave@host:puerto")
     g.add_argument("--ligero", action="store_true", help="No descargar imágenes ni fuentes")
-    g.add_argument("--progreso", type=Path, default=Path("progreso_scraper.json"))
+    g.add_argument("--progreso", type=Path, default=DATA / "raw" / "casas_listado_progreso.json")
     g.add_argument("--desde-cero", action="store_true", help="Ignorar el progreso guardado")
     args = p.parse_args(argv)
 

@@ -1,26 +1,46 @@
-"""CLI del scraper v2 (composition root: aquí se conectan los adaptadores con el caso de uso).
+"""CLI del scraper de fichas (composition root: aquí se conectan los adaptadores con el caso de uso).
 
 Ejemplos (desde la raíz del proyecto):
-    python -m scraper_v2 --limite 5          # prueba: 5 fichas al azar
-    python -m scraper_v2                     # todas las pendientes (máx. 500 por corrida)
-    python -m scraper_v2 --reparsear         # re-parsear el HTML guardado, sin navegador
-    python -m scraper_v2 --solo-exportar     # regenerar el CSV
+    python -m scrapers.fichas --limite 5                      # prueba: 5 fichas al azar
+    python -m scrapers.fichas --tipo departamentos --limite 5 # prueba solo con departamentos
+    python -m scrapers.fichas                                 # todas las pendientes (máx. 500 por corrida)
+    python -m scrapers.fichas --reparsear                     # re-parsear el HTML guardado, sin navegador
+    python -m scrapers.fichas --solo-exportar                 # regenerar el CSV
+    python -m scrapers.fichas --parte 2/4                     # 2.ª de 4 máquinas (cada una hace 1/4)
 """
 from __future__ import annotations
 
 import argparse
 import sys
 
-from scraper_v2.application.enriquecer_casas import EnriquecerCasasConFicha
-from scraper_v2.config import Config
-from scraper_v2.infrastructure.persistencia.cache_html_gzip import CacheHtmlGzip
-from scraper_v2.infrastructure.persistencia.exportador_csv import exportar_csv
-from scraper_v2.infrastructure.persistencia.repositorios_json import RepositorioCasasV1, RepositorioDetallesJson
-from scraper_v2.infrastructure.plusvalia.parser_ficha import ParserFichaPlusvalia
+from scrapers.fichas.application.enriquecer_casas import EnriquecerCasasConFicha
+from scrapers.fichas.config import Config
+from scrapers.fichas.infrastructure.persistencia.cache_html_gzip import CacheHtmlGzip
+from scrapers.fichas.infrastructure.persistencia.exportador_csv import exportar_csv
+from scrapers.fichas.infrastructure.persistencia.repositorios_json import (
+    RepositorioAvisos, RepositorioCasasV1, RepositorioDepartamentos, RepositorioDetallesJson,
+)
+from scrapers.fichas.infrastructure.plusvalia.parser_ficha import ParserFichaPlusvalia
+
+TIPOS = {"todos": None, "casas": "Casa", "departamentos": "Departamento"}
+
+
+def _parte(texto: str) -> tuple[int, int]:
+    try:
+        n, total = (int(x) for x in texto.split("/"))
+    except ValueError:
+        raise argparse.ArgumentTypeError("usa el formato N/TOTAL, p. ej. 2/4")
+    if not 1 <= n <= total:
+        raise argparse.ArgumentTypeError("N debe estar entre 1 y TOTAL")
+    return n, total
 
 
 def _args(argv: list[str] | None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Completa las casas de v1 con los datos de su ficha en Plusvalía")
+    p = argparse.ArgumentParser(description="Completa casas y departamentos con los datos de su ficha en Plusvalía")
+    p.add_argument("--tipo", choices=list(TIPOS), default="todos", help="Qué avisos visitar (por defecto todos)")
+    p.add_argument("--parte", type=_parte, default=None, metavar="N/TOTAL",
+                   help="Repartir entre varias máquinas: esta hace la parte N de TOTAL (p. ej. 2/4). "
+                        "Guarda en su propio archivo, fichas_progreso_parteNdeTOTAL.json")
     p.add_argument("--limite", type=int, default=None, help="Máximo de fichas a visitar (prueba)")
     p.add_argument("--semilla", type=int, default=None, help="Semilla del orden aleatorio")
     p.add_argument("--reparsear", action="store_true", help="Re-parsear el HTML del caché, sin navegador")
@@ -30,7 +50,7 @@ def _args(argv: list[str] | None) -> argparse.Namespace:
     g.add_argument("--pausa-cada", type=int, default=25)
     g.add_argument("--max-solicitudes", type=int, default=500)
     g.add_argument("--headless", action="store_true")
-    g.add_argument("--navegador", default="chrome", choices=["chrome", "firefox"])
+    g.add_argument("--navegador", default="firefox", choices=["chrome", "firefox"])
     g.add_argument("--proxy")
     g.add_argument("--ligero", action="store_true", help="No descargar imágenes ni fuentes")
     return p.parse_args(argv)
@@ -40,8 +60,14 @@ def main(argv: list[str] | None = None) -> int:
     args = _args(argv)
     cfg = Config.desde_entorno()
     cache = CacheHtmlGzip(cfg.html_cache_dir)
-    detalles = RepositorioDetallesJson(cfg.detalles_json)
-    caso = EnriquecerCasasConFicha(RepositorioCasasV1(cfg.progreso_v1), detalles, cache, ParserFichaPlusvalia())
+    propia = None
+    if args.parte:
+        n, total = args.parte
+        propia = cfg.detalles_json.with_name(f"{cfg.detalles_json.stem}_parte{n}de{total}.json")
+        print(f"Parte {n} de {total}: progreso en {propia}")
+    detalles = RepositorioDetallesJson.con_partes(cfg.detalles_json, propia)
+    avisos = RepositorioAvisos(RepositorioCasasV1(cfg.listado_casas), RepositorioDepartamentos(cfg.listado_departamentos))
+    caso = EnriquecerCasasConFicha(avisos, detalles, cache, ParserFichaPlusvalia())
 
     if args.reparsear:
         print(f"Re-parseadas {caso.reparsear_desde_cache()} fichas desde {cfg.html_cache_dir}")
@@ -49,23 +75,23 @@ def main(argv: list[str] | None = None) -> int:
         _visitar(caso, cfg, args)
 
     df = exportar_csv(caso.filas_dataset(solo_con_ficha=True), cfg.salida_csv)
-    print(f"\n✔ {len(df)} casas con ficha en {cfg.salida_csv}")
+    print(f"\n✔ {len(df)} avisos con ficha en {cfg.salida_csv}: {df.tipo_inmueble.value_counts().to_dict()}")
     return 0
 
 
 def _visitar(caso: EnriquecerCasasConFicha, cfg: Config, args: argparse.Namespace) -> None:
     # Import diferido: --reparsear y --solo-exportar no necesitan Playwright
-    from scraper_v2.infrastructure.plusvalia.navegador import (
+    from scrapers.fichas.infrastructure.plusvalia.navegador import (
         Bloqueado, FuentePlusvalia, LimiteAlcanzado, Navegador, Ritmo,
     )
 
     ritmo = Ritmo(delay=tuple(args.delay), pausa_cada=args.pausa_cada, max_solicitudes=args.max_solicitudes)
-    nav = Navegador(cfg.perfil_navegador_dir, headless=args.headless, proxy=args.proxy,
+    nav = Navegador(cfg.perfil_navegador(args.navegador), headless=args.headless, proxy=args.proxy,
                     ligero=args.ligero, navegador=args.navegador)
     caso.fuente = FuentePlusvalia(nav, ritmo)
     print(f"Caché HTML: {cfg.html_cache_dir}")
     try:
-        caso.ejecutar(limite=args.limite, semilla=args.semilla)
+        caso.ejecutar(limite=args.limite, semilla=args.semilla, tipo=TIPOS[args.tipo], parte=args.parte)
         print("\n✓ Corrida terminada.")
     except LimiteAlcanzado as e:
         print(f"\n⏸ {e} Progreso guardado. Vuelve a ejecutar para continuar.")
