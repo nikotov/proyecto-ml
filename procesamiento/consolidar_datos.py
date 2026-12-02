@@ -168,7 +168,8 @@ def unir_fichas(lis: pd.DataFrame) -> pd.DataFrame:
         "a_estrenar": de_ficha("a_estrenar_f", "a_estrenar"),
         "latitud": de_ficha("latitud_f", "latitud"),
         "longitud": de_ficha("longitud_f", "longitud"),
-        "coordenadas_exactas": m["ubicacion_visibilidad"].map({"EXACT": True, "ZONE": False}),
+        # nullable: becomes empty when a pin is discarded, even if every row has a value
+        "coordenadas_exactas": m["ubicacion_visibilidad"].map({"EXACT": True, "ZONE": False}).astype("boolean"),
         "direccion": de_ficha("direccion_ficha", "direccion"),
         "titulo": de_ficha("titulo"),
         "descripcion": de_ficha("descripcion_f", "descripcion"),
