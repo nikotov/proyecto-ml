@@ -11,12 +11,15 @@ Predicción del **precio de oferta (USD)** de casas y departamentos en venta en 
 
 **Resultados** (prueba de 489 propiedades, separada por grupos antes de cualquier ajuste; semilla 42):
 
-| Modelo | MAE CV 10×10 | MAE prueba | RMSE prueba | R² prueba |
-|---|---:|---:|---:|---:|
-| Mediana (línea base) | $236k | $227k | $401k | −0,11 |
-| ElasticNet | $104k | $93k | $197k | 0,73 |
-| **Random Forest (elegido)** | $92k | **$80k** | **$168k** | **0,81** |
-| HistGradientBoosting | $89k | $83k | $174k | 0,79 |
+| Modelo | MAE CV 10×10 | MAE | RMSE | R² | MAPE | MdAPE | a ±10 % | a ±20 % |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Mediana (línea base) | $236k | $227k | $401k | −0,11 | 54,0 % | 47,4 % | 11,5 % | 21,1 % |
+| ElasticNet | $104k | $93k | $197k | 0,73 | 21,7 % | 15,4 % | 36,4 % | 59,3 % |
+| **Random Forest (elegido)** | $92k | **$80k** | **$168k** | **0,81** | **17,9 %** | **12,4 %** | **41,1 %** | **67,7 %** |
+| HistGradientBoosting | $89k | $83k | $174k | 0,79 | 18,2 % | 13,3 % | 39,9 % | 68,7 % |
+
+Columnas después de "MAE CV": conjunto de prueba. MdAPE = error relativo mediano; "a ±10 %" = porcentaje de
+predicciones a menos de 10 % del precio real.
 
 Random Forest se eligió solo con la validación cruzada: HistGradientBoosting no fue significativamente mejor
 (t corregida de Nadeau–Bengio, p ≈ 0,09), y la regla prefiere el modelo más simple. La prueba se usó una sola vez.
