@@ -58,8 +58,8 @@ proyecto-ml/
 |---|---|
 | Fuente | plusvalia.com (única), búsquedas de venta de casas y departamentos por zona |
 | Fechas de extracción | listados de casas 23 nov 2026; de departamentos 29 nov 2026; fichas 30 nov – 2 dic 2026 |
-| Filas | 2 505 avisos → **2 397 propiedades** (−7 alquileres/errores de precio, −3 terrenos, −98 duplicados) |
-| Cobertura | Cumbayá 1 275 · Tumbaco 886 · Puembo 236; 1 638 casas y 759 departamentos |
+| Filas | 2 505 avisos → **2 388 propiedades** (−7 alquileres/errores de precio, −3 terrenos, −8 avisos que no son una sola vivienda, −1 precio por m² imposible, −98 duplicados) |
+| Cobertura | Cumbayá 1 272 · Tumbaco 881 · Puembo 235; 1 640 casas y 748 departamentos |
 
 Conteos por filtro, casos ambiguos y reglas de deduplicación:
 [`docs/procedencia_y_deduplicacion.md`](docs/procedencia_y_deduplicacion.md). Columnas y unidades:

@@ -40,8 +40,10 @@ copia conservada lista sus ids. Generado en `data/reportes/conteos_filtros.csv`:
 | Con precio en USD | 2 505 | 2 505 | 0 |
 | Precio ≥ $20 000 (fuera alquileres y errores) | 2 505 | 2 498 | 7 |
 | Sin terrenos | 2 498 | 2 495 | 3 |
-| Dentro del sector (Cumbayá, Tumbaco, Puembo) | 2 495 | 2 495 | 0 |
-| Sin duplicados (misma propiedad en varios avisos) | 2 495 | **2 397** | 98 |
+| Una sola vivienda terminada (fuera proyectos mixtos, derechos y acciones, exterior) | 2 495 | 2 487 | 8 |
+| Dentro del sector (Cumbayá, Tumbaco, Puembo) | 2 487 | 2 487 | 0 |
+| Precio por m² construido entre $150 y $10 000 | 2 487 | 2 486 | 1 |
+| Sin duplicados (misma propiedad en varios avisos) | 2 486 | **2 388** | 98 |
 
 Los filtros que no eliminan nada se mantienen como salvaguarda: las búsquedas ya eran solo de venta, en USD y por zona.
 
@@ -58,12 +60,28 @@ Los filtros que no eliminan nada se mantienen como salvaguarda: las búsquedas y
   Se **conservan** como vivienda los terrenos que incluyen una casa, porque el precio incluye la construcción:
   * 151500023 "Terreno de Venta en Jacarandá, 1400 m². Incluye Casa Para Remodelar." (casa)
   * 150861315 "Terreno de 716 m² con Casa de 348 m² con 3 Habitaciones…" (casa)
-  * 149854725 "Terreno con Casa de Venta en Cumbayá" (publicado como **departamento**; se conserva el tipo del
-    portal, pero probablemente es una casa)
-* **Casas de "construida = terreno".** 222 casas publican la misma cifra como área construida y como terreno; casi
+  * 149854725 "Terreno con Casa de Venta en Cumbayá" (publicado como **departamento**; la regla de tipo de abajo
+    lo corrige a casa)
+* **Casas de "construida = terreno".** 220 casas publican la misma cifra como área construida y como terreno; casi
   siempre es el terreno repetido. El área construida queda vacía (se imputa en el modelo).
-* **Pines compartidos.** 409 avisos marcados con ubicación "exacta" comparten pin con 15 o más avisos (el punto por
+* **Pines compartidos.** 410 avisos marcados con ubicación "exacta" comparten pin con 15 o más avisos (el punto por
   defecto de la zona). Se tratan como aproximados.
+
+## Reglas de consistencia
+
+Revisar los peores residuos del modelo (solo en entrenamiento) mostró que casi todos eran errores del aviso, no del
+modelo. De ahí salen estas reglas. Se aplican **a todas las filas por igual, antes de separar entrenamiento y
+prueba**, sin mirar el desempeño en prueba, y cada cambio queda anotado en `problemas`
+(`consolidar_datos.reglas_consistencia`, `no_es_una_unidad`, `precio_m2`):
+
+| Regla | Filas | Efecto |
+|---|---:|---|
+| El tipo contradice al título | 11 | 8 "departamentos" cuyo título es claramente una casa/quinta/villa pasan a `Casa`; 3 "casas" cuyo título es un departamento/penthouse (y no menciona "casa") pasan a `Departamento`. "Casas … con Suite" no se toca. |
+| Área de terreno en el título | 5 corregidas, 3 anotadas | Solo frases precisas ("1.067 m² de terreno", "terreno de 2.300 m²"). Se usa el título si el campo está vacío o si el "terreno" es en realidad el área construida (difieren ≤ 10 %). Si el título y el campo simplemente difieren, se deja el campo y se anota `terreno_titulo_distinto`. |
+| Área construida en el título | 1 | "267 m de construcción" llena un área construida vacía. |
+| Terreno de casa > 20 000 m² | 3 | Dígitos repetidos (92 795, 33 054 y 29 216 m² en casas de ≤ $440 000) → vacío. La casa de 12 600 m² a $5,2 M se conserva. |
+| No es una sola vivienda terminada | 8 excluidas | Avisos de varios tipos de unidad ("Departamentos y Casas"), terrenos "para construir", venta de derechos y acciones, propiedades en España. "Hacienda Málaga" (Cumbayá) no cuenta como exterior. |
+| Precio por m² construido fuera de $150–10 000 | 1 excluida | Casa de 326 m² a $3,6 M (11 043 USD/m²; el percentil 99,9 es ~5 500). Es la única regla que usa el precio: es un control de validez con umbral fijo y documentado, no un ajuste al modelo. |
 
 ## Deduplicación difusa
 
@@ -96,17 +114,17 @@ edificio o conjunto) se mantienen juntas al partir los datos (columna `grupo`).
 
 | Zona | Casa | Departamento | Total |
 |---|---:|---:|---:|
-| Cumbayá | 771 | 504 | 1 275 |
-| Tumbaco | 645 | 241 | 886 |
-| Puembo | 222 | 14 | 236 |
-| **Total** | **1 638** | **759** | **2 397** |
+| Cumbayá | 772 | 500 | 1 272 |
+| Tumbaco | 646 | 235 | 881 |
+| Puembo | 222 | 13 | 235 |
+| **Total** | **1 640** | **748** | **2 388** |
 
 * Todas las filas tienen ficha. 97–98 % tienen coordenadas, y 63–73 % de ellas exactas según tipo y zona.
 * **Fuente única** (Plusvalía): no hay cobertura de otros portales; ver el sesgo en el notebook (sección 13).
 
 ## ¿Es suficiente el tamaño?
 
-2 397 propiedades (~1 900 de entrenamiento) para ~60 variables tras el preprocesamiento: alrededor de 30
+2 388 propiedades (~1 900 de entrenamiento) para ~60 variables tras el preprocesamiento: alrededor de 30
 observaciones por variable, suficiente para modelos regularizados y ensambles de árboles con validación cruzada
 10×10. La curva de aprendizaje del notebook muestra si el error de validación sigue bajando con más datos. El
-segmento débil son los **departamentos en Puembo (14)**: sus predicciones son poco confiables.
+segmento débil son los **departamentos en Puembo (13)**: sus predicciones son poco confiables.
