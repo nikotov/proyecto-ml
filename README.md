@@ -47,6 +47,7 @@ proyecto-ml/
 │   ├── extraccion.md                fuentes, URLs, fechas, ritmo, robots.txt, datos personales
 │   ├── procedencia_y_deduplicacion.md   filtros con conteos, casos ambiguos, deduplicación
 │   └── diccionario_datos.md         columnas, tipos, unidades, faltante vs. cero
+├── app/                           mapa del dataset y predicción para un pin nuevo (local)
 └── data/
     ├── raw/                         progreso de los scrapers (los scrapers continúan desde aquí)
     ├── interim/                     exportación de cada scraper (.csv / .xlsx)
@@ -124,6 +125,18 @@ bloquea, la corrida se detiene igual.
 
 Una corrida larga puede dejarse en segundo plano:
 `setsid nohup scrapers/correr_fichas.sh > data/logs/fichas_$(date +%Y%m%d_%H%M).log 2>&1 &`
+
+### Mapa y predicción (app local)
+
+```bash
+python -m app.servidor                           # abre http://localhost:8000 (tarda unos segundos en entrenar)
+```
+
+Muestra las propiedades del dataset en un mapa, coloreadas por quintil de precio. Un clic pone un pin; con el
+formulario (tipo, áreas, ambientes, antigüedad, amenidades) se predice el precio de oferta con el Random Forest
+elegido en el notebook, reentrenado con todas las filas, y se listan los 5 avisos más cercanos del mismo tipo.
+Solo usa la biblioteca estándar; el mapa base (OpenStreetMap) y Leaflet se cargan desde internet.
+El pipeline está copiado en `app/modelo.py`: si el notebook cambia de modelo, hay que actualizarlo ahí también.
 
 ## Extracción responsable
 

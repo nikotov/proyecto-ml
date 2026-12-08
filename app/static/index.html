@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Precios de viviendas · Cumbayá, Tumbaco y Puembo</title>
+<!-- Prompt IA (Claude Code): "Can we make a small frontend that consists of a map, shows the dataset as points
+     based on their coordinates, and lets you add a pin to predict a new property value?" -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<style>
+  :root {
+    --surface: #ffffff; --panel: #f7f7f7; --border: #dddddd;
+    --text-primary: #191919; --text-secondary: #666666;
+    --accent: #e8590c;               /* pin nuevo y sus vecinos */
+    --q1: #84b9f3; --q2: #519ced; --q3: #2370cd; --q4: #1757ac; --q5: #0e3d7e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--text-primary);
+         display: grid; grid-template-columns: 340px 1fr; height: 100vh; }
+  aside { background: var(--panel); border-right: 1px solid var(--border); padding: 16px; overflow-y: auto; overflow-x: hidden; }
+  h1 { font-size: 17px; margin: 0 0 4px; }
+  h2 { font-size: 14px; margin: 18px 0 8px; }
+  .sub { color: var(--text-secondary); font-size: 12.5px; margin: 0; }
+  #mapa { height: 100vh; }
+  form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+  label { display: flex; flex-direction: column; font-size: 12px; color: var(--text-secondary); gap: 2px; }
+  label.ancho { grid-column: 1 / -1; }
+  input, select { font: inherit; min-width: 0; width: 100%; padding: 5px 7px; border: 1px solid var(--border); border-radius: 6px;
+                  background: var(--surface); color: var(--text-primary); }
+  fieldset { grid-column: 1 / -1; border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px 8px; margin: 0; }
+  legend { font-size: 12px; color: var(--text-secondary); padding: 0 4px; }
+  .amen { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
+  .amen label { flex-direction: row; align-items: center; gap: 5px; color: var(--text-primary); }
+  .amen input { width: auto; }
+  button { grid-column: 1 / -1; font: inherit; font-weight: 600; padding: 8px; border: 0; border-radius: 6px;
+           background: var(--q4); color: #fff; cursor: pointer; }
+  button:disabled { background: #b8b8b8; cursor: not-allowed; }
+  .pin-info { font-size: 12.5px; color: var(--text-secondary); margin: 6px 0 10px; }
+  #resultado { margin-top: 14px; padding: 12px; background: var(--surface); border: 1px solid var(--border);
+               border-radius: 8px; display: none; }
+  .precio { font-size: 28px; font-weight: 700; margin: 2px 0; }
+  .rango { color: var(--text-secondary); font-size: 12.5px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+  th, td { text-align: right; padding: 3px 4px; border-bottom: 1px solid #eeeeee; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--text-secondary); font-weight: 500; }
+  .nota { font-size: 11.5px; color: var(--text-secondary); margin-top: 14px; }
+  .leyenda { background: var(--surface); padding: 8px 10px; border-radius: 6px; font-size: 12px;
+             box-shadow: 0 1px 4px rgba(0,0,0,.25); line-height: 1.6; }
+  .leyenda b { display: block; margin-bottom: 2px; }
+  .muestra { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1px solid #fff;
+             box-shadow: 0 0 0 1px #9a9a9a; margin-right: 6px; vertical-align: -1px; }
+  .error { color: #b3261e; font-size: 12.5px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<aside>
+  <h1>Precio de viviendas</h1>
+  <p class="sub">Cumbayá, Tumbaco y Puembo · avisos de Plusvalía (nov–dic 2026) · Random Forest del notebook</p>
+
+  <h2>1. Ubica la propiedad</h2>
+  <p class="pin-info" id="pinInfo">Haz clic en el mapa para poner un pin (luego puedes arrastrarlo).</p>
+
+  <h2>2. Describe la propiedad</h2>
+  <form id="form">
+    <label>Tipo
+      <select name="tipo_inmueble"><option>Casa</option><option>Departamento</option></select></label>
+    <label>Zona
+      <select name="zona" id="zona"><option value="">Según el pin</option>
+        <option>Cumbayá</option><option>Tumbaco</option><option>Puembo</option></select></label>
+    <label><span id="etqTotal">Terreno (m²)</span><input name="area_total_m2" type="number" min="20" step="1" placeholder="p. ej. 400"></label>
+    <label>Construida (m²)<input name="area_construida_m2" type="number" min="20" step="1" placeholder="p. ej. 220"></label>
+    <label>Habitaciones<input name="habitaciones" type="number" min="1" max="15" step="1" value="3"></label>
+    <label>Baños<input name="banos" type="number" min="1" max="12" step="1" value="3"></label>
+    <label>Parqueaderos<input name="parqueaderos" type="number" min="0" max="20" step="1" value="2"></label>
+    <label>Antigüedad (años)<input name="antiguedad_anios" type="number" min="0" max="80" step="1" placeholder="0 = a estrenar"></label>
+    <label>Alícuota (USD/mes)<input name="alicuota_usd" type="number" min="0" step="1" placeholder="opcional"></label>
+    <label>Pisos<input name="pisos" type="number" min="1" max="40" step="1" placeholder="opcional"></label>
+    <fieldset>
+      <legend>Amenidades (sin marcar = no se sabe)</legend>
+      <div class="amen" id="amen"></div>
+    </fieldset>
+    <button type="submit" id="boton" disabled>Pon un pin en el mapa</button>
+  </form>
+
+  <div id="resultado"></div>
+  <p class="nota">Los campos vacíos se completan como en el entrenamiento (mediana o valor más frecuente).
+    Es un precio de <b>oferta</b> estimado, no una tasación.</p>
+</aside>
+<div id="mapa"></div>
+
+<script>
+const AMENIDADES = {
+  jardin: "Jardín", piscina: "Piscina", gimnasio: "Gimnasio", area_de_bbq: "Área de BBQ",
+  terraza: "Terraza", estudio: "Estudio", guardiania_seguridad_privada: "Guardianía",
+  urbanizacion_privada: "Urbanización privada", areas_verdes: "Áreas verdes", pet_friendly: "Pet friendly",
+};
+const COLORES = ["--q1", "--q2", "--q3", "--q4", "--q5"].map(v => getComputedStyle(document.documentElement).getPropertyValue(v).trim());
+const ACENTO = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
+const usd = v => v == null ? "—" : "$" + Math.round(v).toLocaleString("en-US");
+const corto = v => v >= 1e6 ? `$${(v / 1e6).toFixed(1)}M` : `$${Math.round(v / 1e3)}k`;
+const num = v => v == null ? "—" : Math.round(v).toLocaleString("en-US");
+
+document.getElementById("amen").innerHTML = Object.entries(AMENIDADES)
+  .map(([k, t]) => `<label><input type="checkbox" value="${k}"> ${t}</label>`).join("");
+
+const mapa = L.map("mapa", { preferCanvas: true }).setView([-0.205, -78.415], 13);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "&copy; colaboradores de OpenStreetMap",
+}).addTo(mapa);
+
+// --- propiedades del dataset, coloreadas por quintil de precio
+let cortes = [];
+fetch("/api/propiedades").then(r => r.json()).then(props => {
+  const precios = props.map(p => p.precio_usd).sort((a, b) => a - b);
+  cortes = [0.2, 0.4, 0.6, 0.8].map(q => precios[Math.floor(q * (precios.length - 1))]);
+  const quintil = v => cortes.filter(c => v > c).length;
+  const capa = L.layerGroup().addTo(mapa);
+  for (const p of props) {
+    L.circleMarker([p.latitud, p.longitud], {
+      radius: 5, weight: 1, color: "#ffffff", fillColor: COLORES[quintil(p.precio_usd)], fillOpacity: 0.9,
+    }).bindTooltip(
+      `<b>${usd(p.precio_usd)}</b> · ${p.tipo_inmueble}, ${p.zona}<br>` +
+      `${p.tipo_inmueble === "Casa" ? "Terreno" : "Total"} ${num(p.area_total_m2)} m² · construida ${num(p.area_construida_m2)} m²<br>` +
+      `${num(p.habitaciones)} hab. · ${num(p.banos)} baños` +
+      (p.coordenadas_exactas ? "" : "<br><i>ubicación aproximada</i>"),
+      { direction: "top", offset: [0, -4] }
+    ).addTo(capa);
+  }
+  const leyenda = L.control({ position: "bottomright" });
+  leyenda.onAdd = () => {
+    const d = L.DomUtil.create("div", "leyenda");
+    const lim = [0, ...cortes];
+    d.innerHTML = `<b>Precio de oferta (quintiles)</b>` + COLORES.map((c, i) =>
+      `<div><span class="muestra" style="background:${c}"></span>${i === 4 ? "más de " + corto(lim[4])
+        : i === 0 ? "hasta " + corto(cortes[0]) : corto(lim[i]) + " – " + corto(cortes[i])}</div>`).join("") +
+      `<div><span class="muestra" style="background:${ACENTO}"></span>tu pin y sus 5 vecinos</div>` +
+      `<div style="color:var(--text-secondary)">${props.length.toLocaleString("en-US")} propiedades</div>`;
+    return d;
+  };
+  leyenda.addTo(mapa);
+});
+
+// --- pin nuevo
+let pin = null, vecinos = L.layerGroup().addTo(mapa);
+const icono = L.divIcon({ className: "", iconSize: [22, 22], iconAnchor: [11, 11],
+  html: `<div style="width:22px;height:22px;border-radius:50%;background:${ACENTO};border:3px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.5)"></div>` });
+
+function moverPin(latlng) {
+  if (!pin) {
+    pin = L.marker(latlng, { draggable: true, icon: icono, zIndexOffset: 1000 }).addTo(mapa);
+    pin.on("dragend", () => moverPin(pin.getLatLng()));
+  } else pin.setLatLng(latlng);
+  document.getElementById("pinInfo").textContent =
+    `Pin en ${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)}. Arrástralo para ajustar.`;
+  const b = document.getElementById("boton");
+  b.disabled = false; b.textContent = "Predecir precio";
+  vecinos.clearLayers();
+  document.getElementById("resultado").style.display = "none";
+}
+mapa.on("click", e => moverPin(e.latlng));
+
+const form = document.getElementById("form");
+form.tipo_inmueble.addEventListener("change", () => {
+  document.getElementById("etqTotal").textContent =
+    form.tipo_inmueble.value === "Casa" ? "Terreno (m²)" : "Área total (m²)";
+});
+
+form.addEventListener("submit", async e => {
+  e.preventDefault();
+  if (!pin) return;
+  const datos = Object.fromEntries(new FormData(form));
+  datos.latitud = pin.getLatLng().lat;
+  datos.longitud = pin.getLatLng().lng;
+  datos.amenidades = [...form.querySelectorAll("#amen input:checked")].map(c => c.value);
+  const caja = document.getElementById("resultado");
+  caja.style.display = "block";
+  caja.innerHTML = "Calculando…";
+  try {
+    const r = await fetch("/api/predecir", { method: "POST", headers: { "Content-Type": "application/json" },
+                                             body: JSON.stringify(datos) });
+    const res = await r.json();
+    if (!r.ok) throw new Error(res.error || r.statusText);
+    mostrar(res);
+  } catch (err) {
+    caja.innerHTML = `<div class="error">No se pudo predecir: ${err.message}</div>`;
+  }
+});
+
+function mostrar(res) {
+  vecinos.clearLayers();
+  for (const v of res.vecinos) {
+    L.circleMarker([v.latitud, v.longitud], { radius: 9, weight: 3, color: ACENTO, fill: false }).addTo(vecinos);
+  }
+  const filas = res.vecinos.map(v =>
+    `<tr><td>${v.km.toFixed(2)} km</td><td>${usd(v.precio_usd)}</td><td>${num(v.area_total_m2)}</td>` +
+    `<td>${num(v.area_construida_m2)}</td><td>${num(v.habitaciones)}</td></tr>`).join("");
+  document.getElementById("resultado").innerHTML =
+    `<div class="rango">Precio de oferta estimado · ${res.zona}</div>` +
+    `<div class="precio">${usd(res.precio_usd)}</div>` +
+    `<div class="rango">Rango típico ${usd(res.rango_tipico[0])} – ${usd(res.rango_tipico[1])}: en la prueba del
+      notebook, la mitad de las predicciones quedó a menos de ±${(res.mdape * 100).toFixed(0)} % del precio real.</div>` +
+    `<h2>5 avisos más cercanos del mismo tipo (con pin exacto)</h2>` +
+    `<table><tr><th>distancia</th><th>precio</th><th>m² tot.</th><th>m² const.</th><th>hab.</th></tr>${filas}</table>`;
+}
+</script>
+</body>
+</html>
