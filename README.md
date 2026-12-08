@@ -9,20 +9,23 @@ Predicción del **precio de oferta (USD)** de casas y departamentos en venta en 
 [![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/nikotov/proyecto-ml/blob/main/notebooks/proyecto_ml_grupo8.ipynb)
 · [`notebooks/proyecto_ml_grupo8.ipynb`](notebooks/proyecto_ml_grupo8.ipynb)
 
-**Resultados** (prueba de 489 propiedades, separada por grupos antes de cualquier ajuste; semilla 42):
+**Resultados** (prueba de 500 propiedades, separada por grupos antes de cualquier ajuste; semilla 42):
 
 | Modelo | MAE CV 10×10 | MAE | RMSE | R² | MAPE | MdAPE | a ±10 % | a ±20 % |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Mediana (línea base) | $236k | $227k | $401k | −0,11 | 54,0 % | 47,4 % | 11,5 % | 21,1 % |
-| ElasticNet | $104k | $93k | $197k | 0,73 | 21,7 % | 15,4 % | 36,4 % | 59,3 % |
-| **Random Forest (elegido)** | $92k | **$80k** | **$168k** | **0,81** | **17,9 %** | **12,4 %** | **41,1 %** | **67,7 %** |
-| HistGradientBoosting | $89k | $83k | $174k | 0,79 | 18,2 % | 13,3 % | 39,9 % | 68,7 % |
+| Mediana (línea base) | $226k | $259k | $476k | −0,14 | 54,8 % | 48,6 % | 10,0 % | 21,2 % |
+| ElasticNet | $95k | $103k | $219k | 0,76 | 21,0 % | 15,9 % | 31,6 % | 60,6 % |
+| **Random Forest (elegido)** | $82k | **$95k** | **$210k** | **0,78** | **18,4 %** | **13,6 %** | **40,8 %** | **66,8 %** |
+| HistGradientBoosting | $80k | $95k | $206k | 0,79 | 18,6 % | 12,8 % | 40,6 % | 66,8 % |
 
 Columnas después de "MAE CV": conjunto de prueba. MdAPE = error relativo mediano; "a ±10 %" = porcentaje de
 predicciones a menos de 10 % del precio real.
 
 Random Forest se eligió solo con la validación cruzada: HistGradientBoosting no fue significativamente mejor
-(t corregida de Nadeau–Bengio, p ≈ 0,09), y la regla prefiere el modelo más simple. La prueba se usó una sola vez.
+(t corregida de Nadeau–Bengio, p ≈ 0,19), y la regla prefiere el modelo más simple. La prueba se usó una sola vez.
+El MAE en prueba es mayor que en validación porque la prueba tiene más propiedades caras; las métricas relativas
+están cerca (MAPE 16,9 % en CV vs 18,4 % en prueba). Resultados con los datos después de las reglas de consistencia;
+la versión anterior del informe (prueba MAE ≈ $80k, MAPE ≈ 18 %) se resume en la sección 10 del notebook.
 
 ## Contenido
 
