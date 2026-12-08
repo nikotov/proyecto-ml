@@ -1,0 +1,8 @@
+paso,filas_antes,filas_despues,eliminadas
+Avisos de venta en los listados (ids únicos),2505,2505,0
+Solo operación de venta,2505,2505,0
+Con precio en USD,2505,2505,0
+"Precio ≥ $20,000 (fuera alquileres y errores)",2505,2498,7
+Sin terrenos,2498,2495,3
+"Dentro del sector (Cumbayá, Tumbaco, Puembo)",2495,2495,0
+Sin duplicados (misma propiedad en varios avisos),2495,2397,98

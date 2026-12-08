@@ -5,6 +5,10 @@ Fuente principal: el objeto JavaScript `avisoInfo` que la ficha trae embebido
 Respaldo: el HTML visible y regex sobre el texto, porque Navent cambia el markup
 seguido y es preferible un dato de una fuente secundaria a un hueco.
 """
+
+# Prompt IA (Claude Code), modificaciones de este archivo:
+#   "All data should have the location cords" (coordenadas de mapLatOf, visibilidad EXACT/ZONE)
+#   "No recolecten datos personales" (no extraer anunciante; descripción solo en memoria)
 from __future__ import annotations
 
 import base64
@@ -17,7 +21,7 @@ from bs4 import BeautifulSoup
 
 from scrapers.fichas.domain.detalle_ficha import DetalleFicha, EstadoAviso
 from scrapers.fichas.domain.texto import (
-    coordenadas_validas, limpiar, parse_antiguedad, parse_dias_publicado, parse_dinero, parse_numero,
+    coordenadas_validas, limpiar, parse_antiguedad, quitar_contactos, parse_dias_publicado, parse_dinero, parse_numero,
 )
 
 _AREA = r"([\d.,]+)\s*m(?:²|2|ts2?)"
@@ -121,12 +125,10 @@ class ParserFichaPlusvalia:
         det.direccion_ficha = _primer_texto(soup, [
             ".section-location-property h4", ".title-location", '[class*="location-address" i]', "h4",
         ])
-        det.descripcion = _primer_texto(soup, [
+        det.descripcion = quitar_contactos(_primer_texto(soup, [
             "#longDescription", '[data-qa="POSTING_DESCRIPTION"]', "#reactDescription",
-        ])
-        det.anunciante = _primer_texto(soup, [
-            '[data-qa="linkMicrositioAnunciante"]', '[class*="publisher-name" i]', '[class*="PublisherName" i]',
-        ])
+        ]))
+        # El nombre del anunciante no se extrae: suele ser el de una persona (dato personal).
 
         self._caracteristicas(soup, bloque, det)
         self._amenidades(soup, bloque, det)
@@ -137,6 +139,9 @@ class ParserFichaPlusvalia:
         antig = re.search(r"antiquity\s*=\s*'([^']*)'", html)
         det.publicado_hace_dias = parse_dias_publicado(antig.group(1)) if antig else None
         self._completar_desde_descripcion(det)
+        # Minimización de datos: la descripción solo se usa aquí, en memoria. No se guarda
+        # porque es texto libre del anunciante y a veces trae nombres y teléfonos.
+        det.descripcion = ""
         return det
 
     # ------------------------------------------------------------------ estado

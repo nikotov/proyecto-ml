@@ -1,9 +1,15 @@
-"""Navegador real + ritmo anti-bloqueo (portado de scraper_casas.py v1).
+"""Navegador real + ritmo de solicitudes (portado de scrapers/listado_casas.py).
 
-Plusvalía está detrás de Cloudflare, que bloquea `requests` simples, por eso se
-usa un navegador real con perfil persistente: la cookie de Cloudflare se reutiliza
-entre ejecuciones y solo se pide verificación una vez.
+Plusvalía arma el contenido con JavaScript, por eso se usa un navegador real con
+perfil persistente. Extracción responsable: el navegador no oculta que está
+automatizado, no usa proxies, no resuelve ni evade CAPTCHA, y ante un bloqueo
+(403/429/503 o página de verificación) la corrida se detiene sin reintentar.
 """
+
+# Prompt IA (Claude Code), modificaciones de este archivo:
+#   "It only works when I have the browser focused" (Firefox sin throttling, XWayland)
+#   "No evadan bloqueos ni CAPTCHA" (sin ocultar la automatización, sin proxies, sin reintentos
+#     tras un bloqueo, robots.txt)
 from __future__ import annotations
 
 import os
@@ -11,9 +17,9 @@ import random
 import sys
 import time
 from pathlib import Path
-from urllib.parse import unquote, urlparse
 
 from scrapers.fichas.domain.ports import PaginaObtenida
+from scrapers.robots import RobotsNoDisponible, leer_robots, permitted
 
 # Títulos de las páginas de bloqueo / desafío de Cloudflare o del WAF
 TITULOS_DESAFIO = (
@@ -53,31 +59,13 @@ class LimiteAlcanzado(Exception):
     """Se agotó el presupuesto de solicitudes de esta ejecución."""
 
 
-def proxy_config(proxy: str | None) -> dict | None:
-    """'http://user:pass@host:port' -> dict de proxy de Playwright."""
-    if not proxy:
-        return None
-    u = urlparse(proxy if "://" in proxy else f"http://{proxy}")
-    server = f"{u.scheme}://{u.hostname}" + (f":{u.port}" if u.port else "")
-    cfg = {"server": server}
-    if u.username:
-        cfg["username"] = unquote(u.username)
-    if u.password:
-        cfg["password"] = unquote(u.password)
-    return cfg
-
-
 class Ritmo:
-    """Pausas aleatorias, pausas largas periódicas y desaceleración tras bloqueos.
-
-    Un ritmo fijo y rápido es lo que dispara los bloqueos; uno irregular parece una persona.
-    """
+    """Pausas aleatorias entre solicitudes y pausas largas periódicas, para no cargar el sitio."""
 
     def __init__(self, delay: tuple[float, float] = (3.0, 7.0), pausa_cada: int = 25,
                  pausa_larga: tuple[float, float] = (60.0, 150.0), max_solicitudes: int = 500) -> None:
         self.delay, self.pausa_cada, self.pausa_larga = delay, pausa_cada, pausa_larga
         self.max_solicitudes = max_solicitudes
-        self.factor = 1.0  # crece tras bloqueos, baja lento con éxitos
         self.solicitudes = 0
 
     def antes_de_solicitud(self) -> None:
@@ -88,49 +76,38 @@ class Ritmo:
                 t = random.uniform(*self.pausa_larga)
                 print(f"  … pausa larga de {t:.0f} s para no saturar el sitio")
             else:
-                t = random.uniform(*self.delay) * self.factor
+                t = random.uniform(*self.delay)
             time.sleep(t)
         self.solicitudes += 1
-
-    def exito(self) -> None:
-        self.factor = max(1.0, self.factor * 0.85)
-
-    def bloqueo(self, intento: int) -> float:
-        """Desacelera las siguientes solicitudes y devuelve cuánto enfriar ahora."""
-        self.factor = min(self.factor * 2, 8.0)
-        return 60 * (2 ** intento) * random.uniform(0.8, 1.2)
 
 
 class Navegador:
     """Navegador de Playwright con perfil persistente (las cookies sobreviven entre ejecuciones)."""
 
-    def __init__(self, perfil: Path, headless: bool = False, proxy: str | None = None,
-                 ligero: bool = False, navegador: str = "chrome", humano: bool = True) -> None:
+    def __init__(self, perfil: Path, headless: bool = False,
+                 ligero: bool = False, navegador: str = "chrome") -> None:
         from playwright.sync_api import sync_playwright  # import diferido: --reparsear no lo necesita
 
         self.headless = headless
-        self.humano = humano  # False = sin scroll ni movimiento de mouse (modo --rapido)
-        # En ventana visible, dar tiempo a resolver un captcha a mano
-        self.espera_desafio = 20 if headless else 120
+        # La página automática de Cloudflare ("verificando el navegador") se va sola en
+        # segundos; si sigue ahí es un bloqueo y la corrida se detiene. Nunca se resuelve
+        # ni se evade un CAPTCHA.
+        self.espera_desafio = 20
         perfil.mkdir(parents=True, exist_ok=True)
         self._pw = sync_playwright().start()
         opts = dict(
             headless=headless,
             locale="es-EC",
             timezone_id="America/Guayaquil",
-            viewport={"width": random.choice((1280, 1366, 1440, 1536)),
-                      "height": random.choice((768, 800, 864, 900))},
+            viewport={"width": 1366, "height": 800},
         )
-        if proxy:
-            opts["proxy"] = proxy_config(proxy)
         if navegador == "firefox":
             if os.environ.get("WAYLAND_DISPLAY") and os.environ.get("DISPLAY"):
                 opts["env"] = {**os.environ, "MOZ_ENABLE_WAYLAND": "0", "GDK_BACKEND": "x11"}
             try:
                 self.ctx = self._pw.firefox.launch_persistent_context(
                     str(perfil),
-                    firefox_user_prefs={"dom.webdriver.enabled": False, "useAutomationExtension": False,
-                                        **FIREFOX_SIN_THROTTLING},
+                    firefox_user_prefs=FIREFOX_SIN_THROTTLING,
                     **opts,
                 )
             except Exception as e:  # Playwright lanza Error genérico si falta el binario
@@ -139,22 +116,24 @@ class Navegador:
                     sys.exit("Falta Firefox de Playwright. Instálalo con:  python -m playwright install firefox")
                 raise
         else:
-            opts["args"] = ["--disable-blink-features=AutomationControlled",
-                            "--disable-background-timer-throttling",
+            opts["args"] = ["--disable-background-timer-throttling",
                             "--disable-backgrounding-occluded-windows",
                             "--disable-renderer-backgrounding"]
-            try:  # el Chrome instalado tiene la huella más "normal"
+            try:  # el Chrome instalado; si no, el Chromium de Playwright
                 self.ctx = self._pw.chromium.launch_persistent_context(str(perfil), channel="chrome", **opts)
             except Exception:  # sin Chrome instalado: Chromium de Playwright
                 self.ctx = self._pw.chromium.launch_persistent_context(str(perfil), **opts)
-        self.ctx.add_init_script(
-            "try { Object.defineProperty(navigator, 'webdriver', {get: () => undefined}) } catch (e) {}"
-        )
         self.ctx.add_init_script(PAGINA_SIEMPRE_VISIBLE)
         if ligero:  # menos tráfico por página
             self.ctx.route("**/*", lambda r: r.abort()
                            if r.request.resource_type in ("image", "media", "font") else r.continue_())
         self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
+        # robots.txt is read once per run; without it the run does not start
+        try:
+            self.robots = leer_robots(self.ctx)
+        except RobotsNoDisponible as e:
+            self.close()
+            sys.exit(f"⛔ {e} No se continúa sin poder respetar robots.txt.")
 
     def _en_desafio(self) -> bool:
         try:
@@ -163,28 +142,21 @@ class Navegador:
             return True
         return any(m in titulo for m in TITULOS_DESAFIO)
 
-    def _comportamiento_humano(self) -> None:
-        try:
-            for _ in range(random.randint(2, 5)):
-                self.page.mouse.wheel(0, random.randint(300, 900))
-                time.sleep(random.uniform(0.3, 1.2))
-            self.page.mouse.move(random.randint(100, 1000), random.randint(100, 700), steps=random.randint(5, 15))
-        except Exception:  # scroll/mouse son cosméticos; un fallo no debe cortar la visita
-            pass
-
     def get(self, url: str, wait_selector: str | None = None) -> PaginaObtenida:
+        if not permitted(url, self.robots):
+            raise Bloqueado(f"robots.txt no permite {url}")
         resp = self.page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+        if not permitted(self.page.url, self.robots):
+            raise Bloqueado(f"el portal redirigió a una ruta no permitida: {self.page.url}")
         status = resp.status if resp else None
         if self._en_desafio():
-            if not self.headless:
-                print("  ⚠ Verificación anti-bots. Si ves un captcha en la ventana, resuélvelo…")
             limite = time.time() + self.espera_desafio
             while self._en_desafio() and time.time() < limite:
                 time.sleep(2)
             if self._en_desafio():
-                raise Bloqueado("verificación de Cloudflare sin resolver")
+                raise Bloqueado("el portal pidió una verificación de acceso")
             self.page.wait_for_load_state("domcontentloaded")
-            status = 200  # el desafío pasó; cargó la página de atrás
+            status = 200  # la comprobación automática pasó; cargó la página de atrás
         if status == 429:
             raise Bloqueado("HTTP 429 (demasiadas solicitudes)")
         if status in (403, 503):
@@ -194,8 +166,6 @@ class Navegador:
                 self.page.wait_for_selector(wait_selector, timeout=15_000)
             except Exception:  # timeout: igual se guarda lo que haya cargado
                 pass
-        if self.humano:
-            self._comportamiento_humano()
         return PaginaObtenida(status=status, html=self.page.content(), url_final=self.page.url)
 
     def close(self) -> None:
@@ -206,7 +176,7 @@ class Navegador:
 
 
 class FuentePlusvalia:
-    """Adaptador de `FuentePaginas`: navegador + ritmo + reintentos con backoff."""
+    """Adaptador de `FuentePaginas`: navegador + ritmo; solo reintenta errores de red."""
 
     def __init__(self, navegador: Navegador, ritmo: Ritmo, reintentos: int = 3,
                  wait_selector: str | None = "h1") -> None:
@@ -214,10 +184,10 @@ class FuentePlusvalia:
         self.wait_selector = wait_selector
 
     def obtener(self, url: str) -> PaginaObtenida:
-        """Descarga con ritmo y backoff.
+        """Descarga con ritmo. Un bloqueo detiene la corrida de inmediato (sin reintentos).
 
         Raises:
-            Bloqueado: si el sitio sigue rechazando tras los reintentos.
+            Bloqueado: si el sitio bloquea o pide verificación, o la red falla repetidamente.
             LimiteAlcanzado: si se agotó el presupuesto de la ejecución.
             KeyboardInterrupt: si el usuario cerró la ventana del navegador.
         """
@@ -226,16 +196,7 @@ class FuentePlusvalia:
         for intento in range(self.reintentos + 1):
             self.ritmo.antes_de_solicitud()
             try:
-                pagina = self.nav.get(url, self.wait_selector)
-                self.ritmo.exito()
-                return pagina
-            except Bloqueado as e:
-                if intento == self.reintentos:
-                    raise
-                espera = self.ritmo.bloqueo(intento)
-                print(f"  ⚠ Bloqueo detectado ({e}). Enfriando {espera / 60:.1f} min "
-                      f"(intento {intento + 1}/{self.reintentos})…")
-                time.sleep(espera)
+                return self.nav.get(url, self.wait_selector)
             except PlaywrightError as e:  # timeouts, conexiones cortadas
                 if "has been closed" in str(e):
                     raise KeyboardInterrupt from e

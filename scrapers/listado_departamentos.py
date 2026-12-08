@@ -9,6 +9,10 @@ Prompt de apoyo: adaptar el scraper de casas para departamentos en venta en
 Cumbayá, Tumbaco y Puembo, añadir antigüedad y explicar cómo ejecutarlo.
 """
 
+# Prompt IA (Claude Code), modificaciones de este archivo:
+#   "Lets get apartments up to the rest of the db" (Firefox, rutas de salida, progreso)
+#   "No evadan bloqueos" (robots.txt compartido en scrapers/robots.py, sin opción para omitirlo)
+
 import argparse
 import base64
 import csv
@@ -26,6 +30,8 @@ from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
+
+from scrapers.robots import RobotsNoDisponible, leer_robots, permitted
 
 BASE = "https://www.plusvalia.com"
 PROYECTO = Path(__file__).resolve().parents[1]
@@ -308,48 +314,17 @@ class RobotsDisallowed(StopRun):
     pass
 
 
-def robots_allows(robots, path_query):
-    applies = False
-    rules_opened = False
-    matches = []
-    for line in robots.splitlines():
-        name, colon, value = line.split("#", 1)[0].partition(":")
-        if not colon:
-            continue
-        name, value = name.strip().lower(), value.strip()
-        if name == "user-agent":
-            if rules_opened:
-                applies = rules_opened = False
-            applies = applies or value == "*"
-        elif name in {"allow", "disallow"}:
-            rules_opened = True
-            if applies and value:
-                body = value.removesuffix("$")
-                pattern = re.escape(body).replace(r"\*", ".*")
-                if re.match(pattern + ("$" if value.endswith("$") else ""), path_query):
-                    matches.append((len(body.replace("*", "")), name == "allow"))
-    return max(matches, default=(0, True))[1]
-
-
-def permitted(url, robots):
-    parsed = urlsplit(url)
-    return (parsed.scheme == "https" and parsed.netloc == "www.plusvalia.com"
-            and (robots is None or robots_allows(robots, parsed.path + ("?" + parsed.query if parsed.query else ""))))
-
-
 class Browser:
-    def __init__(self, context, delay, *, pausa_cada=25, read_robots=True):
+    def __init__(self, context, delay, *, pausa_cada=25):
         self.page = context.new_page()
         self.delay = delay
         self.pausa_cada = pausa_cada
         self.solicitudes = 0
         self.last = None
-        self.robots = None
-        if read_robots:
-            response = context.request.get(BASE + "/robots.txt", timeout=25000, max_redirects=0)
-            if response.status != 200 or "user-agent:" not in response.text().lower():
-                raise StopRun(f"No se pudo confirmar robots.txt (HTTP {response.status}).")
-            self.robots = response.text()
+        try:
+            self.robots = leer_robots(context)
+        except RobotsNoDisponible as error:
+            raise StopRun(str(error)) from error
         context.route("**/*", self.route)
 
     def route(self, route):
@@ -470,8 +445,7 @@ def online(args, state_path, state):
     with sync_playwright() as pw:
         browser, context = launch(pw, args.navegador)
         try:
-            nav = Browser(context, args.pausa, pausa_cada=args.pausa_cada,
-                          read_robots=not args.sin_robots)
+            nav = Browser(context, args.pausa, pausa_cada=args.pausa_cada)
             visited = set(state["paginas"])
             fingerprints = state.setdefault("huellas_paginas", {})
             for slug in (() if args.solo_detalles else args.zonas):
@@ -561,7 +535,6 @@ def main():
     parser.add_argument("--navegador", default="firefox", choices=["firefox", "chrome"],
                         help="Navegador (por defecto firefox; chrome usa el Google Chrome instalado)")
     parser.add_argument("--desde-html", type=Path, help="Carpeta de HTML autorizado con una subcarpeta por zona")
-    parser.add_argument("--sin-robots", action="store_true", help="Omitir la lectura de robots.txt")
     args = parser.parse_args()
     if args.pausa < 5:
         parser.error("Usa --pausa de al menos 5 segundos.")

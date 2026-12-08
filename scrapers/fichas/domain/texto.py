@@ -1,4 +1,7 @@
 """Funciones puras para convertir texto de avisos en números (sin I/O, sin HTML)."""
+
+# Prompt IA (Claude Code), modificaciones de este archivo:
+#   "No recolecten ni difundan nombres, teléfonos, correos" (quitar_contactos)
 from __future__ import annotations
 
 import re
@@ -19,6 +22,31 @@ def limpiar(texto: str | None) -> str:
         Texto en una sola línea, sin espacios al inicio ni al final.
     """
     return re.sub(r"\s+", " ", texto or "").strip()
+
+
+# Datos de contacto que algunos anunciantes escriben en títulos y descripciones. No se
+# guardan: el proyecto no recolecta datos personales (correos, teléfonos, WhatsApp, @usuarios).
+_CORREO = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_WHATSAPP = re.compile(r"(?:https?://)?(?:wa\.me|api\.whatsapp\.com)/\S*", re.I)
+_USUARIO = re.compile(r"(?<![\w@])@[A-Za-z_][\w.]{2,}")
+# Ecuador: celular 09XXXXXXXX, fijo 0XXXXXXXX, o con prefijo +593; admite espacios, puntos y
+# guiones entre dígitos ("0 9 9 8 1 2 3 4 5 6" aparece en avisos reales).
+_TELEFONO = re.compile(r"(?<![\d.,])(?:\+?593|0)(?:[\s.-]?\d){8,9}(?![\d.,]*\d)")
+
+
+def quitar_contactos(texto: str | None) -> str:
+    """Reemplaza correos, teléfonos y enlaces de WhatsApp por marcadores.
+
+    Args:
+        texto: Texto libre del aviso (descripción, título).
+
+    Returns:
+        El texto con "[correo]", "[teléfono]", "[enlace]" o "[usuario]" en lugar del dato.
+    """
+    texto = _CORREO.sub("[correo]", texto or "")
+    texto = _WHATSAPP.sub("[enlace]", texto)
+    texto = _USUARIO.sub("[usuario]", texto)
+    return _TELEFONO.sub("[teléfono]", texto)
 
 
 def parse_numero(texto: str | None) -> float | None:
