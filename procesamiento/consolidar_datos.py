@@ -45,6 +45,8 @@ Usage (from the project root):
 #   "Okay can we also get rid of duplicates" (deduplicación difusa sin encadenamiento)
 #   "Built area equal to land area should be missing"
 #   "Conteos antes/después de cada filtro, excluir terrenos y alquileres, sin datos personales"
+#   "Yes please" (reglas de consistencia: tipo y áreas según el título, avisos que no son una
+#   sola vivienda, terrenos con dígitos repetidos y precio por m² imposible)
 from __future__ import annotations
 
 import argparse
@@ -54,7 +56,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from scrapers.fichas.domain.texto import quitar_contactos
+from scrapers.fichas.domain.texto import parse_numero, quitar_contactos
 
 PROYECTO = Path(__file__).resolve().parents[1]
 INTERIM = PROYECTO / "data" / "interim"
@@ -92,6 +94,35 @@ PRECIO_MINIMO_VENTA = 20_000
 TITULO_TERRENO = r"^\s*(?:venta\s+de\s+|se\s+vende\s+)?(?:terreno|lote)s?\b"
 TITULO_VIVIENDA = r"\b(?:casa|departamento|depto|suite|vivienda|villa)\b"
 
+# ---- consistency rules (see `reglas_consistencia`; each change is noted in `problemas`)
+# Areas stated in the title. Only tight phrasings count: "1.067 m² de terreno",
+# "terreno de 3570 m²", "267 m de construcción". Looser ones ("296 m² Const. 408 m².
+# Terreno") are ambiguous and are left alone.
+_NUM = r"(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d{1,2})?)"
+_M2 = r"\s*m(?:²|2|ts2?)?\.?"
+TITULO_TERRENO_M2 = [_NUM + _M2 + r"\s+de\s+terreno\b",
+                     r"\bterreno\s+de\s+" + _NUM + _M2 + r"(?!\w)"]
+TITULO_CONSTRUIDA_M2 = [_NUM + _M2 + r"\s+de\s+construcci[oó]n\b",
+                        r"\bconstrucci[oó]n\s+de\s+" + _NUM + _M2 + r"(?!\w)"]
+# A house's land field this close to its built area is the built area typed twice.
+TOLERANCIA_TERRENO_ES_CONSTRUIDA = 0.10
+
+# Listed as one type, but the title says the other.
+TITULO_ES_CASA = r"\b(?:casa|quinta|villa)\b"
+TITULO_ES_DEPARTAMENTO = r"\b(?:departamento|depto|suite|penthouse|loft|d[uú]plex)\b"
+TITULO_DEPARTAMENTO_ESTRICTO = r"\b(?:departamento|depto|penthouse)\b"  # "Casa ... con Suite" is a house
+
+# Not the sale of one finished dwelling, so the price is not comparable.
+NO_ES_UNA_UNIDAD = [
+    (r"\bdepartamentos\b.*\bcasas\b|\bcasas\b.*\bdepartamentos\b", "aviso de varios tipos de unidad"),
+    (r"\bpara\s+construir\b", "se vende el terreno/derecho para construir"),
+    (r"\bderechos\s+y\s+acciones\b", "venta de derechos y acciones, no de la propiedad completa"),
+    (r"\b(?:espa[ñn]a|mediterr[aá]neo|miami|florida)\b", "propiedad fuera del país")  # not "Hacienda Málaga" (Cumbayá),
+]
+# Price per built m² outside this range is a typo (the 99.9th percentile is ~5,500;
+# new luxury builds in the valley sell well below 10,000).
+PRECIO_M2_RANGO = (150, 10_000)
+
 # Two listings are the same property when they have the same type and price,
 # bedrooms/bathrooms that don't contradict each other, and either areas within
 # this fraction of each other or the same exact map pin.
@@ -99,7 +130,7 @@ TOLERANCIA_AREA = 0.03
 
 # (column, property type or None for both, min, max): values outside become NaN.
 RANGOS = [
-    ("area_total_m2", "Casa", 50, 100_000),
+    ("area_total_m2", "Casa", 50, 20_000),          # more = digits typed twice (92,795 m² for a $440k house)
     ("area_total_m2", "Departamento", 20, 2_000),   # bigger = the building's lot
     ("area_construida_m2", "Casa", 40, 5_000),
     ("area_construida_m2", "Departamento", 20, 1_000),
@@ -230,8 +261,73 @@ FILTROS = [
     ("sin_precio_usd", "Con precio en USD"),
     ("precio_no_es_venta", f"Precio ≥ ${PRECIO_MINIMO_VENTA:,} (fuera alquileres y errores)"),
     ("terreno", "Sin terrenos"),
+    ("no_es_una_unidad", "Una sola vivienda terminada (fuera proyectos mixtos, derechos y acciones, exterior)"),
     ("fuera_del_sector", "Dentro del sector (Cumbayá, Tumbaco, Puembo)"),
+    ("precio_m2_implausible", f"Precio por m² construido entre ${PRECIO_M2_RANGO[0]:,} y ${PRECIO_M2_RANGO[1]:,}"),
 ]
+
+
+def _area_en_titulo(titulo: pd.Series, patrones: list[str]) -> pd.Series:
+    """First area matched by one of the patterns, as a number (NaN when none)."""
+    out = pd.Series(float("nan"), index=titulo.index)
+    for patron in patrones:
+        hallado = titulo.str.extract(patron, flags=re.I)[0].map(
+            lambda s: parse_numero(s) if isinstance(s, str) else None).astype(float)
+        out = out.fillna(hallado)
+    return out
+
+
+def reglas_consistencia(df: pd.DataFrame, nota) -> None:
+    """Fix fields that the listing's own title contradicts (in place; every change noted).
+
+    Applied to every row the same way, before splitting into train/test.
+    """
+    titulo = df["titulo"].map(arreglar_texto).fillna("")
+
+    # type: an apartment whose title is clearly a house, and the reverse
+    a_casa = (df["tipo_inmueble"].eq("Departamento") & titulo.str.contains(TITULO_ES_CASA, case=False)
+              & ~titulo.str.contains(TITULO_ES_DEPARTAMENTO, case=False))
+    a_depto = (df["tipo_inmueble"].eq("Casa") & titulo.str.contains(TITULO_DEPARTAMENTO_ESTRICTO, case=False)
+               & ~titulo.str.contains(r"\bcasas?\b", case=False))
+    nota(a_casa, "tipo_corregido (Departamento -> Casa, según el título)")
+    nota(a_depto, "tipo_corregido (Casa -> Departamento, según el título)")
+    df.loc[a_casa, "tipo_inmueble"] = "Casa"
+    df.loc[a_depto, "tipo_inmueble"] = "Departamento"
+    casa = df["tipo_inmueble"].eq("Casa")
+
+    # built area written in the title fills a missing field
+    t_con = _area_en_titulo(titulo, TITULO_CONSTRUIDA_M2)
+    m = df["area_construida_m2"].isna() & t_con.notna()
+    nota(m, lambda i: f"construida_desde_titulo (vacío -> {t_con[i]:,.0f})")
+    df.loc[m, "area_construida_m2"] = t_con[m]
+
+    # a house's land written in the title: fills a missing field, or replaces a
+    # "land" that is really the built area (equal to it within 10%)
+    t_ter = _area_en_titulo(titulo, TITULO_TERRENO_M2)
+    total, con = df["area_total_m2"], df["area_construida_m2"]
+    es_construida = total.notna() & con.notna() & ((total - con).abs() <= TOLERANCIA_TERRENO_ES_CONSTRUIDA * con)
+    m = casa & t_ter.notna() & (t_ter > total.fillna(0)) & (total.isna() | es_construida)
+    nota(m, lambda i: f"terreno_desde_titulo ({total[i]:,.0f} -> {t_ter[i]:,.0f})" if pd.notna(total[i])
+         else f"terreno_desde_titulo (vacío -> {t_ter[i]:,.0f})")
+    df.loc[m, "area_total_m2"] = t_ter[m]
+    otro = casa & t_ter.notna() & total.notna() & ~m & ~((t_ter - total).abs() <= 0.25 * total)
+    nota(otro, lambda i: f"terreno_titulo_distinto (título {t_ter[i]:,.0f} vs {total[i]:,.0f}, se deja el campo: revisar)")
+
+
+def no_es_una_unidad(df: pd.DataFrame) -> pd.Series:
+    """Reason (or "") why a listing is not the sale of one finished dwelling."""
+    titulo = df["titulo"].map(arreglar_texto).fillna("")
+    motivo = pd.Series("", index=df.index)
+    for patron, texto in NO_ES_UNA_UNIDAD:
+        m = titulo.str.contains(patron, case=False) & motivo.eq("")
+        motivo[m] = texto
+    return motivo
+
+
+def precio_m2(df: pd.DataFrame) -> pd.Series:
+    """Price per built m² (an apartment's total area when built is missing)."""
+    area = df["area_construida_m2"].fillna(df["area_total_m2"].where(df["tipo_inmueble"].eq("Departamento")))
+    return df["precio_usd"] / area
 
 
 def es_terreno(df: pd.DataFrame) -> pd.Series:
@@ -245,7 +341,6 @@ def limpiar(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     notas = df["_notas"]
     motivo = pd.Series("", index=df.index)  # first filter that excludes the row
-    casa = df["tipo_inmueble"].eq("Casa")
 
     def nota(mask, texto):
         for i in df.index[mask]:
@@ -262,14 +357,17 @@ def limpiar(df: pd.DataFrame) -> pd.DataFrame:
     m = df["precio_usd"] < PRECIO_MINIMO_VENTA
     excluye(m, "precio_no_es_venta", lambda i: f"precio_no_es_venta ({df.at[i, 'precio_usd']:,.0f}: alquiler o error)")
     excluye(es_terreno(df), "terreno", "terreno (el aviso es de un terreno, no de una vivienda)")
+    razon = no_es_una_unidad(df)
+    excluye(razon.ne(""), "no_es_una_unidad", lambda i: f"no_es_una_unidad ({razon[i]})")
     excluye(~df["zona"].isin(CENTROS), "fuera_del_sector",
             lambda i: f"fuera_del_sector (zona {df.at[i, 'zona']})")
-    excluir = motivo.ne("")
     m = df["titulo"].str.contains(r"\b(?:arriendo|alquiler|en renta|renta/venta)\b",
-                                  case=False, na=False) & ~excluir
+                                  case=False, na=False) & motivo.eq("")
     nota(m, "titulo_menciona_renta (revisar)")
 
-    # 2. impossible values -> NaN
+    # 2. fields the title contradicts (type, areas), then impossible values -> NaN
+    reglas_consistencia(df, nota)
+    casa = df["tipo_inmueble"].eq("Casa")
     for col, tipo, lo, hi in RANGOS:
         aplica = df["tipo_inmueble"].eq(tipo) if tipo else pd.Series(True, index=df.index)
         m = aplica & df[col].notna() & ~df[col].between(lo, hi)
@@ -284,6 +382,12 @@ def limpiar(df: pd.DataFrame) -> pd.DataFrame:
     m = df["area_construida_m2"] > df["area_total_m2"]
     nota(m & casa, "construida_mayor_que_terreno (posible con varios pisos)")
     nota(m & ~casa, "construida_mayor_que_total")
+
+    # a price per m² no real sale has: a typo in the price or in the area
+    ppm = precio_m2(df)
+    lo, hi = PRECIO_M2_RANGO
+    excluye(ppm.notna() & ~ppm.between(lo, hi), "precio_m2_implausible",
+            lambda i: f"precio_m2_implausible ({ppm[i]:,.0f} USD/m²)")
 
     # 3. coordinates
     for col in ["latitud", "longitud"]:
@@ -321,7 +425,7 @@ def limpiar(df: pd.DataFrame) -> pd.DataFrame:
     for col in ["a_estrenar", "coordenadas_exactas", "tiene_ficha"]:
         df[col] = df[col].map({True: True, False: False, "True": True, "False": False}).astype("boolean")
 
-    df["excluir"] = excluir
+    df["excluir"] = motivo.ne("")
     df["_motivo"] = motivo
     return df
 

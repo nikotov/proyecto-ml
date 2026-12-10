@@ -4,5 +4,7 @@ Solo operación de venta,2505,2505,0
 Con precio en USD,2505,2505,0
 "Precio ≥ $20,000 (fuera alquileres y errores)",2505,2498,7
 Sin terrenos,2498,2495,3
-"Dentro del sector (Cumbayá, Tumbaco, Puembo)",2495,2495,0
-Sin duplicados (misma propiedad en varios avisos),2495,2397,98
+"Una sola vivienda terminada (fuera proyectos mixtos, derechos y acciones, exterior)",2495,2487,8
+"Dentro del sector (Cumbayá, Tumbaco, Puembo)",2487,2487,0
+"Precio por m² construido entre $150 y $10,000",2487,2486,1
+Sin duplicados (misma propiedad en varios avisos),2486,2388,98
