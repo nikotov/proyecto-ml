@@ -15,17 +15,20 @@ Predicción del **precio de oferta (USD)** de casas y departamentos en venta en 
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | Mediana (línea base) | $226k | $259k | $476k | −0,14 | 54,8 % | 48,6 % | 10,0 % | 21,2 % |
 | ElasticNet | $95k | $103k | $219k | 0,76 | 21,0 % | 15,9 % | 31,6 % | 60,6 % |
-| **Random Forest (elegido)** | $82k | **$95k** | **$210k** | **0,78** | **18,4 %** | **13,6 %** | **40,8 %** | **66,8 %** |
+| SVM (RBF) | $87k | $98k | $211k | 0,78 | 19,1 % | 14,9 % | 36,2 % | 64,2 % |
+| Random Forest | $82k | $95k | $210k | 0,78 | 18,4 % | 13,6 % | 40,8 % | 66,8 % |
 | HistGradientBoosting | $80k | $95k | $206k | 0,79 | 18,6 % | 12,8 % | 40,6 % | 66,8 % |
+| Mezcla (SVM + RF + HGB) | $79k | $91k | $202k | 0,80 | 17,7 % | 12,7 % | 40,4 % | 68,8 % |
+| **LightGBM (elegido)** | **$78k** | **$92k** | **$200k** | **0,80** | **17,9 %** | **12,6 %** | **41,0 %** | **67,6 %** |
 
 Columnas después de "MAE CV": conjunto de prueba. MdAPE = error relativo mediano; "a ±10 %" = porcentaje de
 predicciones a menos de 10 % del precio real.
 
-Random Forest se eligió solo con la validación cruzada: HistGradientBoosting no fue significativamente mejor
-(t corregida de Nadeau–Bengio, p ≈ 0,19), y la regla prefiere el modelo más simple. La prueba se usó una sola vez.
+LightGBM se eligió solo con la validación cruzada: supera de forma significativa a todos los demás (t corregida de
+Nadeau–Bengio con Holm) menos a la mezcla (p ≈ 0,46), y la regla prefiere el modelo más simple de los dos.
 El MAE en prueba es mayor que en validación porque la prueba tiene más propiedades caras; las métricas relativas
-están cerca (MAPE 16,9 % en CV vs 18,4 % en prueba). Resultados con los datos después de las reglas de consistencia;
-la versión anterior del informe (prueba MAE ≈ $80k, MAPE ≈ 18 %) se resume en la sección 10 del notebook.
+están cerca (MAPE 16,1 % en CV vs 17,9 % en prueba). Esta misma prueba ya se había consultado con una versión anterior
+del informe, que eligió Random Forest; el historial está en la sección 10 del notebook.
 
 ## Contenido
 

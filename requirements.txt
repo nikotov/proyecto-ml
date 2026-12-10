@@ -8,6 +8,7 @@ python-dotenv>=1.0
 # Modelado (notebook). Colab ya trae todo esto.
 numpy>=1.26
 scikit-learn>=1.4
+lightgbm>=4.0
 scipy>=1.11
 matplotlib>=3.8
 seaborn>=0.13
