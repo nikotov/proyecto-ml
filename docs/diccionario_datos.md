@@ -1,11 +1,13 @@
 # Diccionario de datos
 
-Hay dos archivos procesados:
+Hay tres archivos procesados:
 
 * [`data/propiedades_plusvalia.csv`](../data/propiedades_plusvalia.csv): dataset consolidado, **una fila por
   propiedad** (2 407 filas: 2 388 utilizables y 19 excluidas con su motivo). Lo genera `procesamiento/consolidar_datos.py`.
 * [`data/dataset_modelado.csv`](../data/dataset_modelado.csv): las 2 388 filas utilizables, con solo los predictores,
   el objetivo y las columnas de partición. Lo genera `procesamiento/preparar_modelado.py`.
+* `data/embeddings_descripciones.npz`: un embedding (`X`, 1 024 números) por aviso con descripción (`id`; 2 380 de las
+  2 388 filas). Lo genera `procesamiento/embeddings_descripciones.py`; el texto original no está en el repo.
 
 **Convenciones**
 * **Vacío ≠ cero.** Una celda vacía significa *no publicado en el aviso* o *descartado por imposible* (la razón queda
@@ -39,8 +41,8 @@ Hay dos archivos procesados:
 | `a_estrenar` | booleano | True/False | ficha | 0,0 | El aviso dice "a estrenar". |
 | `latitud`, `longitud` | real | grados WGS84 | ficha | 2,3 | Pin del aviso. Vacío si está a más de 8 km de los tres centros de zona. |
 | `coordenadas_exactas` | booleano | True/False | ficha | 2,1 | True = el anunciante marcó la ubicación exacta. False = pin de zona, o pin compartido por ≥ 15 avisos. |
-| `direccion` | texto | — | ficha › listado | 0,1 | Dirección o sector publicado (con datos de contacto enmascarados). **No es predictor.** |
-| `titulo` | texto | — | ficha | 5,6 | Título del aviso (con datos de contacto enmascarados). **No es predictor.** |
+| `direccion` | texto | — | ficha › listado | 0,1 | Dirección o sector publicado (con datos de contacto enmascarados). Solo lo usa la corrección por textos del notebook (sección 7). |
+| `titulo` | texto | — | ficha | 5,6 | Título del aviso (con datos de contacto enmascarados). Solo lo usa la corrección por textos del notebook (sección 7), sin números. |
 | `amenidades` | texto | lista separada por `\|` | ficha | 2,6 | "Grupo: ítem", p. ej. `Servicios: Gimnasio \| Exteriores: Piscina`. |
 | `fecha_publicacion` | fecha | ISO 8601 | ficha | 0 | Fecha de publicación del aviso según el portal. **No es predictor.** |
 | `publicado_hace_dias` | entero | días | ficha | 0 | Días entre la publicación y la extracción. **No es predictor** (depende de cuánto tarda en venderse). |
