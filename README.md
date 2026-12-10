@@ -30,6 +30,9 @@ El MAE en prueba es mayor que en validación porque la prueba tiene más propied
 están cerca (MAPE 16,1 % en CV vs 17,9 % en prueba). Esta misma prueba ya se había consultado con una versión anterior
 del informe, que eligió Random Forest; el historial está en la sección 10 del notebook.
 
+Qué se probó para bajar el error (incluidas las descripciones y los embeddings, que **no** están en el modelo) y qué
+falta: [`docs/modelado.md`](docs/modelado.md). Para agentes de IA: [`AGENTS.md`](AGENTS.md).
+
 ## Contenido
 
 ```
@@ -49,7 +52,9 @@ proyecto-ml/
 ├── docs/
 │   ├── extraccion.md                fuentes, URLs, fechas, ritmo, robots.txt, datos personales
 │   ├── procedencia_y_deduplicacion.md   filtros con conteos, casos ambiguos, deduplicación
-│   └── diccionario_datos.md         columnas, tipos, unidades, faltante vs. cero
+│   ├── diccionario_datos.md         columnas, tipos, unidades, faltante vs. cero
+│   └── modelado.md                  modelo actual, experimentos probados y pendientes
+├── AGENTS.md                        guía corta para agentes de IA (CLAUDE.md la carga en Claude Code)
 └── data/
     ├── raw/                         progreso de los scrapers (los scrapers continúan desde aquí)
     ├── interim/                     exportación de cada scraper (.csv / .xlsx)
