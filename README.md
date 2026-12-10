@@ -18,20 +18,21 @@ Predicción del **precio de oferta (USD)** de casas y departamentos en venta en 
 | SVM (RBF) | $87k | $98k | $211k | 0,78 | 19,1 % | 14,9 % | 36,2 % | 64,2 % |
 | Random Forest | $82k | $95k | $210k | 0,78 | 18,4 % | 13,6 % | 40,8 % | 66,8 % |
 | HistGradientBoosting | $80k | $95k | $206k | 0,79 | 18,6 % | 12,8 % | 40,6 % | 66,8 % |
-| Mezcla (SVM + RF + HGB) | $79k | $91k | $202k | 0,80 | 17,7 % | 12,7 % | 40,4 % | 68,8 % |
-| **LightGBM (elegido)** | **$78k** | **$92k** | **$200k** | **0,80** | **17,9 %** | **12,6 %** | **41,0 %** | **67,6 %** |
+| LightGBM | $78k | $92k | $200k | 0,80 | 17,9 % | 12,6 % | 41,0 % | 67,6 % |
+| Mezcla (SVM + RF + HGB + LightGBM) | $78k | $91k | $201k | 0,80 | 17,6 % | 12,2 % | 41,4 % | 69,2 % |
+| **Mezcla + textos (elegido)** | **$75k** | **$87k** | **$191k** | **0,82** | **17,0 %** | **12,1 %** | **42,4 %** | **70,2 %** |
 
 Columnas después de "MAE CV": conjunto de prueba. MdAPE = error relativo mediano; "a ±10 %" = porcentaje de
 predicciones a menos de 10 % del precio real.
 
-LightGBM se eligió solo con la validación cruzada: supera de forma significativa a todos los demás (t corregida de
-Nadeau–Bengio con Holm) menos a la mezcla (p ≈ 0,46), y la regla prefiere el modelo más simple de los dos.
-El MAE en prueba es mayor que en validación porque la prueba tiene más propiedades caras; las métricas relativas
-están cerca (MAPE 16,1 % en CV vs 17,9 % en prueba). Esta misma prueba ya se había consultado con una versión anterior
-del informe, que eligió Random Forest; el historial está en la sección 10 del notebook.
+**Mezcla + textos** promedia los cuatro modelos y corrige el resultado con lo que dicen el título, la dirección y la
+descripción de cada aviso (embeddings). Se eligió solo con la validación cruzada: supera de forma significativa a todos los
+demás (t corregida de Nadeau–Bengio con Holm, p ≤ 0,002). El MAE en prueba es mayor que en validación en parte porque la prueba
+tiene más propiedades caras; las métricas relativas están más cerca (MAPE 15,4 % en CV vs 17,0 % en prueba). Esta misma
+prueba ya se había consultado con dos versiones anteriores, que eligieron Random Forest y LightGBM; el historial está en la
+sección 10 del notebook.
 
-Qué se probó para bajar el error (incluidas las descripciones y los embeddings, que **no** están en el modelo) y qué
-falta: [`docs/modelado.md`](docs/modelado.md). Para agentes de IA: [`AGENTS.md`](AGENTS.md).
+Qué se probó para bajar el error y qué falta: [`docs/modelado.md`](docs/modelado.md). Para agentes de IA: [`AGENTS.md`](AGENTS.md).
 
 ## Contenido
 
@@ -48,7 +49,8 @@ proyecto-ml/
 ├── procesamiento/
 │   ├── anonimizar_crudos.py         quita datos personales de data/raw y data/interim
 │   ├── consolidar_datos.py          3. une, limpia, filtra y deduplica → un archivo
-│   └── preparar_modelado.py         4. tabla para el modelo (sin fuga del objetivo)
+│   ├── preparar_modelado.py         4. tabla para el modelo (sin fuga del objetivo)
+│   └── embeddings_descripciones.py  5. embeddings de las descripciones (opcional; requiere Ollama)
 ├── docs/
 │   ├── extraccion.md                fuentes, URLs, fechas, ritmo, robots.txt, datos personales
 │   ├── procedencia_y_deduplicacion.md   filtros con conteos, casos ambiguos, deduplicación
@@ -60,7 +62,8 @@ proyecto-ml/
     ├── interim/                     exportación de cada scraper (.csv / .xlsx)
     ├── reportes/                    conteos por filtro, cobertura, % faltantes
     ├── propiedades_plusvalia.csv    ← dataset consolidado (una fila por propiedad)
-    └── dataset_modelado.csv         ← entrada del notebook
+    ├── dataset_modelado.csv         ← entrada del notebook
+    └── embeddings_descripciones.npz ← entrada del notebook: descripciones convertidas en números
 ```
 
 ## Datos
@@ -85,9 +88,10 @@ Abrir el notebook con el botón de Colab. Como el repositorio es privado, el not
 1. **Token (recomendado):** crear un token de GitHub de solo lectura para este repositorio (*fine-grained token*,
    permiso *Contents: Read-only*), guardarlo en Colab → 🔑 *Secrets* con el nombre `GH_TOKEN` y dar acceso al
    notebook. La primera celda clona el repositorio.
-2. **Subir archivos:** sin token, la primera celda pide subir `data/dataset_modelado.csv` y los tres archivos de `data/reportes/`.
+2. **Subir archivos:** sin token, la primera celda pide subir `dataset_modelado.csv`, `propiedades_plusvalia.csv` y
+   `embeddings_descripciones.npz` (de `data/`), y los tres archivos de `data/reportes/`.
 
-Luego *Entorno de ejecución → Ejecutar todas*. Tarda unos 15–25 min en Colab (la validación cruzada 10×10 es la parte lenta).
+Luego *Entorno de ejecución → Ejecutar todas*. Tarda unos 20–35 min en Colab (estimado) (la validación cruzada 10×10 es la parte lenta).
 
 Localmente:
 
@@ -141,7 +145,7 @@ Una corrida larga puede dejarse en segundo plano:
 | 3–7 s aleatorios entre páginas, pausa de 1–2,5 min cada 25; máx. 500 páginas por ejecución | Poca carga sobre el sitio |
 | Sin proxies, sin ocultar la automatización, sin resolver CAPTCHA, sin iniciar sesión | El curso prohíbe evadir bloqueos, autenticación o CAPTCHA |
 | Ante HTTP 403/429/503 o una página de verificación, se detienen y guardan | Un bloqueo se respeta, no se reintenta |
-| No guardan el nombre del anunciante ni la descripción libre; enmascaran teléfonos y correos | No recolectar ni difundir datos personales |
+| No guardan el nombre del anunciante ni la descripción libre (solo sus embeddings); enmascaran teléfonos y correos | No recolectar ni difundir datos personales |
 | El HTML se guarda solo fuera del repo; no hay capturas de pantalla; el repo es privado | No publicar páginas originales |
 
 Detalles: [`docs/extraccion.md`](docs/extraccion.md).

@@ -6,49 +6,59 @@ con sus números, para no repetirlos. Última actualización: **10 dic 2026**.
 
 ## Resumen
 
-* El modelo elegido ahora es **LightGBM** (antes Random Forest).
-* **Meta: error menor a 10 %** (5 % sería un bonus). Hoy el error relativo medio (MAPE) es **16,1 %** en validación
-  cruzada y **17,9 %** en prueba; el mediano (MdAPE), 12,3 % y 12,6 %. Falta confirmar con el profesor a cuál de los dos
-  se refiere la meta.
-* Se probaron las **descripciones de los avisos**, con etiquetas de un modelo de lenguaje y con embeddings.
-  **Nada de eso está en el modelo:** las etiquetas no fueron confiables, y los embeddings bajan el error solo
-  ~0,4 puntos, igual que contar palabras.
+* El modelo elegido es **Mezcla + textos**: el promedio de cuatro modelos (LightGBM, Random Forest, HistGradientBoosting y SVM),
+  corregido con el título, la dirección y los **embeddings de la descripción** de cada aviso.
+* **Meta: error menor a 10 %** (5 % sería un bonus). **Todavía no se alcanza.** Hoy el error relativo medio (MAPE) es
+  **15,4 %** en validación cruzada y **17,0 %** en prueba; el mediano (MdAPE), 11,5 % y 12,1 %. Falta confirmar con el
+  profesor a cuál de los dos se refiere la meta.
+* Las **etiquetas** generadas con un modelo de lenguaje no fueron confiables y se descartaron.
 * Cambiar de algoritmo ya casi no ayuda. Lo que falta es **información sobre cada casa** (acabados, estado, vista).
 
 ## Qué cambió en la rama `light-bgm`
 
 | Archivo | Cambio |
 |---|---|
-| `notebooks/proyecto_ml_grupo8.ipynb` | Se agregan SVM (RBF), LightGBM y una mezcla (SVM + Random Forest + HistGradientBoosting). Re-ejecutado completo, con los textos actualizados |
+| `notebooks/proyecto_ml_grupo8.ipynb` | Se agregan SVM (RBF), LightGBM, la mezcla de cuatro modelos y la corrección por textos (sección 7). Re-ejecutado completo, con los textos actualizados |
+| `procesamiento/embeddings_descripciones.py` | Nuevo: calcula los embeddings con Ollama, en local |
+| `data/embeddings_descripciones.npz` | Nuevo: los embeddings (4,5 MB). El notebook lo lee; **no hace falta instalar Ollama para correrlo** |
 | `requirements.txt` | Nueva dependencia: `lightgbm>=4.0`. **Hay que reinstalar:** `pip install -r requirements.txt` |
-| `README.md` | Tabla de resultados y enlaces a esta documentación |
 | `.gitignore` | Ignora los `.zip` |
-| `docs/modelado.md`, `AGENTS.md`, `CLAUDE.md` | Esta documentación |
+| `README.md`, `docs/`, `AGENTS.md`, `CLAUDE.md` | Documentación |
 
-Los datos y el preprocesamiento no cambiaron.
+`data/dataset_modelado.csv` y el preprocesamiento no cambiaron.
 
-## El modelo: LightGBM
+## El modelo: Mezcla + textos
 
-**Qué es.** *Gradient boosting*: muchos árboles pequeños en secuencia, donde cada uno corrige el error que dejaron
-los anteriores. Random Forest, en cambio, entrena árboles independientes y los promedia.
+1. **Mezcla.** Media geométrica de las predicciones de LightGBM, Random Forest, HistGradientBoosting y SVM, cada uno con sus
+   mejores hiperparámetros (sección 7 del notebook).
+2. **Corrección por textos.** Dos regresiones Ridge predicen el error de LightGBM a partir de los textos del aviso: una con
+   las palabras del título y la dirección (TF-IDF, α = 10) y otra con el embedding de la descripción (α = 3). Se promedian y
+   ajustan la predicción de la mezcla. Está en la clase `MezclaConTextos`.
 
-**Configuración** (elegida por `GridSearchCV` en la sección 7 del notebook):
+| Validación 10×10 | MAE | MAPE | MdAPE | a ±10 % | p (MAE, Holm) |
+|---|---:|---:|---:|---:|---:|
+| **Mezcla + textos (elegido)** | **$75 046** | **15,4 %** | **11,5 %** | **44,7 %** | — |
+| Mezcla, sin textos | $77 819 | 16,0 % | 12,0 % | 43,2 % | < 0,001 |
+| LightGBM (elegido anterior) | $77 842 | 16,1 % | 12,3 % | 42,1 % | 0,002 |
+
+La tabla completa, con la prueba, está en el [README](../README.md).
+
+**Qué es LightGBM.** *Gradient boosting*: muchos árboles pequeños en secuencia, donde cada uno corrige el error que dejaron
+los anteriores. Random Forest, en cambio, entrena árboles independientes y los promedia. Configuración elegida:
 
 ```python
 LGBMRegressor(n_estimators=600, learning_rate=0.02, num_leaves=31, min_child_samples=5,
               colsample_bytree=0.7, subsample=0.8, subsample_freq=1, random_state=42)
 ```
 
-Se entrena sobre log(precio) con el mismo pipeline que los demás modelos (sección 5 del notebook) y usa todas las variables.
-
-**Por qué se eligió.** Tiene el menor MAE en la validación 10×10 ($77 842) y supera de forma significativa a todos
-(t corregida de Nadeau–Bengio con Holm: p = 0,029 contra HistGradientBoosting; p < 0,001 contra Random Forest), menos a la
-mezcla (p = 0,46). Ante un empate, la regla del notebook prefiere el modelo más simple. La tabla completa está en el
-[README](../README.md).
+**Para predecir una casa nueva** hay que calcular el embedding de su descripción con `bge-m3`, ocultando antes los números. Sin
+descripción también funciona (se usa un vector de ceros), con menos precisión.
 
 > **Pendiente:** la app de la rama `feat/mapa-prediccion` (`app/modelo.py`) todavía entrena el Random Forest anterior.
 
 ## Experimento: descripciones de los avisos
+
+Son las pruebas que llevaron al modelo actual, medidas sobre LightGBM solo.
 
 **La idea.** El texto dice cosas que no están en las columnas ("para remodelar", "acabados de lujo"). Un segundo modelo
 lee el texto y predice **el error que dejó LightGBM**, para corregirlo:
@@ -89,28 +99,29 @@ avisos con descripción.
 | + promedio de los dos | $74 642 | 15,49 % | 11,61 % | 43,7 % | < 0,001 |
 
 * La mejora es real pero chica. El promedio no supera de forma significativa a las palabras solas (p = 0,19), así que
-  los embeddings no justifican instalar Ollama. Si se adopta algo, conviene **TF-IDF**.
+  los dos aportan casi lo mismo. **Se adoptaron los embeddings** porque permiten no subir el texto de las
+  descripciones al repo: solo se guardan números.
 * Con grupos más estrictos (juntando también avisos del mismo proyecto) la mejora con palabras se mantiene:
   15,86 → 15,47 % (p = 0,015).
 * Los α se compararon en estos mismos pliegues, así que los números son algo optimistas.
-* **No se evaluó en la prueba.**
 
-### Antes de usar descripciones
+### Cuidados con las descripciones
 
-1. **Tapar el precio: es obligatorio.** El texto original contiene el precio exacto del aviso en 627 de 1 880 casos: sin
-   taparlo, el modelo copia la respuesta. Con esta función quedan 2:
+1. **Tapar el precio es obligatorio.** El texto original contiene el precio exacto del aviso en 627 de 1 880 casos: sin
+   taparlo, el modelo copia la respuesta. Lo hace `ocultar_numeros`, en `procesamiento/embeddings_descripciones.py`.
+2. **Privacidad.** Las descripciones suelen traer nombres y teléfonos, por eso el repo guarda solo los embeddings. De un embedding
+   se puede reconstruir parte del texto, así que el archivo tampoco debe publicarse fuera del repo privado. Qwen3 y
+   bge-m3 corrieron en local, pero Claude Code (servicio externo) sí vio fragmentos al revisar el piloto de etiquetas.
 
-   ```python
-   def ocultar_numeros(texto: str) -> str:
-       texto = re.sub(r"\$\s*\d[\d.,]*", "[N]", texto)
-       texto = re.sub(r"\d[\d.,]*\s*(?:usd|d[oó]lares|dolares)", "[N]", texto, flags=re.IGNORECASE)
-       return re.sub(r"\d[\d.,\s-]{4,}\d", "[N]", texto)  # 350.000, 0991234567, 099-123-4567
-   ```
+## Variantes que bajan un poco más y no se adoptaron
 
-2. **Decidir en equipo.** El proyecto declara que no guarda la descripción libre, porque suele traer nombres y teléfonos
-   ([extraccion.md](extraccion.md)). El experimento leyó las descripciones de un zip local que no se sube al repo. Qwen3
-   y bge-m3 corrieron en la propia computadora, pero Claude Code (servicio externo) sí vio fragmentos al revisar el
-   piloto. Adoptarlo exige cambiar esa política.
+Validación 10×3, los mismos 30 pliegues. Son muchas variantes medidas en los mismos pliegues: los números son algo optimistas.
+
+| Variante | MAPE | MdAPE | Por qué no |
+|---|---:|---:|---|
+| Adoptada: mezcla + título + embeddings | 15,37 % | 11,45 % | — |
+| Sumar las palabras de la descripción (y XGBoost) | 15,15 % | 11,26 % | Obliga a subir al repo el texto de las descripciones |
+| Esa misma, ajustada para minimizar el MAPE | 14,94 % | 11,61 % | Además baja todas las predicciones a propósito: empeora el MAE y el MdAPE |
 
 ## Qué más se probó y no sirvió
 
@@ -123,6 +134,12 @@ Todo con validación cruzada por grupos sobre el entrenamiento. "Base" es LightG
 | Barrio y distancias (Scala, USFQ, parque, Ruta Viva, Interoceánica) | 15,86 → 15,95 % | La latitud y longitud ya lo capturan |
 | Áreas corregidas del zip | 15,86 → 16,05 % | Sin mejora |
 | Datos extraídos del texto con reglas (28 columnas del zip) | 15,86 → 15,87 % | Sin mejora |
+| Datos públicos del Municipio: valor del suelo (AIVA 2022–2027) y normativa (PUGS) | 16,08 → 16,16 % | Sin mejora |
+| Catastro municipal: áreas y avalúo de los predios cercanos al pin | 16,08 → 16,13 % | Sin mejora: solo la mitad de los pines cae dentro de un predio |
+| Censo 2022 (educación y población por zona) | 16,08 → 16,28 % | Sin mejora |
+| Elevación y pendiente del terreno | 16,08 → 16,33 % | Empeora (p = 0,03) |
+| Campos de la ficha poco usados (acabados de lujo, vista, piso, negociable…) | 16,08 → 16,10 % | Sin mejora |
+| Todo lo público y la ficha juntos (81 variables) | 16,08 → 16,28 % | Sin mejora |
 | Variables derivadas (construida/total, m² por habitación, número de amenidades) | 16,08 → 16,05 % | Sin mejora |
 | 80 amenidades en vez de 30 | 16,08 → 16,10 % | Sin mejora |
 | Entrenar LightGBM minimizando el error absoluto | 16,08 → 16,11 % | Sin mejora |
@@ -147,7 +164,7 @@ no coincide con nuestra prueba, así que entrenar con ella mezclaría casas de p
 
 ## Reglas para comparar experimentos
 
-1. **No usar la prueba** (500 propiedades) para decidir nada. Ya se consultó más de una vez, con versiones anteriores del modelo.
+1. **No usar la prueba** (500 propiedades) para decidir nada. Ya se consultó tres veces, una por cada modelo elegido (Random Forest, LightGBM y Mezcla + textos).
 2. Comparar solo en entrenamiento, con `RepeatedGroupKFold` y los **mismos pliegues** que la base (`SEED = 42`).
    Los pliegues al azar separan avisos del mismo edificio y muestran un error más bajo que el real.
 3. Todo lo que aprende de los datos (imputación, TF-IDF, vecinos) va **dentro** de cada pliegue.
@@ -158,7 +175,12 @@ no coincide con nuestra prueba, así que entrenar con ella mezclaría casas de p
 
 Por ahora **no se hace más scraping**. Pendientes, en orden:
 
-1. Revisar el HTML de las fichas que ya está guardado (`~/scraping_cache`, fuera del repo) en busca de campos sin usar, como
-   el piso del departamento o el área construida que falta.
-2. Buscar datos públicos que sumen, como el valor municipal del suelo (no se ha encontrado un archivo listo para descargar).
-3. Decidir si se adoptan las descripciones (TF-IDF).
+1. Conseguir información nueva de cada casa: es lo único que puede acercar el error al 10 %. Lo más prometedor son las **fotos**
+   (acabados, estado, vista), pero exigen volver a Plusvalía.
+2. Completar el **área construida** que falta. El HTML de las fichas ya no existe y el zip solo recupera 86 de los 236
+   casos del entrenamiento; usarlos no bajó el error.
+3. Actualizar la app de `feat/mapa-prediccion` al modelo nuevo.
+
+Los datos públicos ya se probaron y no sumaron. Salieron del [geoportal de Quito](https://geoquito.quito.gob.ec/portal). Si
+alguien los retoma: la capa de catastro expone campos del propietario (`identificacion`, `denominacion`), que **no se deben
+descargar**.
