@@ -1,16 +1,22 @@
+# Versiones exactas con las que se exportaron los modelos y salen los resultados del notebook (Python 3.13)
+
 # Extracción y procesamiento
-playwright>=1.45
-beautifulsoup4>=4.12
-pandas>=2.0
-openpyxl>=3.1
-python-dotenv>=1.0
+playwright==1.66.0
+beautifulsoup4==4.15.0
+pandas==2.3.3
+openpyxl==3.1.5
+python-dotenv==1.2.4
 
 # Modelado (notebook). Colab ya trae todo esto.
-numpy>=1.26
-scikit-learn>=1.4
-lightgbm>=4.0
-scipy>=1.11
-matplotlib>=3.8
-seaborn>=0.13
-jinja2>=3.1            # tablas con formato (pandas Styler)
-notebook>=7.0
+numpy==2.5.5
+scikit-learn==1.9.1
+lightgbm==4.7.0
+scipy==1.18.1
+matplotlib==3.11.2
+seaborn==0.13.2
+jinja2==3.1.6            # tablas con formato (pandas Styler)
+notebook==7.6.6
+
+# App (app/): exportar los modelos del notebook y servirlos
+cloudpickle==3.1.3
+nbclient==0.11.0

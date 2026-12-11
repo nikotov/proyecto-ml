@@ -56,6 +56,11 @@ proyecto-ml/
 │   ├── procedencia_y_deduplicacion.md   filtros con conteos, casos ambiguos, deduplicación
 │   ├── diccionario_datos.md         columnas, tipos, unidades, faltante vs. cero
 │   └── modelado.md                  modelo actual, experimentos probados y pendientes
+├── app/                             dashboard local: mapa, predicción y precisión de los 8 modelos
+│   ├── exportar_modelos.py          ejecuta el notebook una vez y guarda los modelos
+│   ├── modelo.py                    carga los modelos y arma la fila de una propiedad nueva
+│   ├── servidor.py                  servidor y API
+│   └── static/                      la página
 ├── AGENTS.md                        guía corta para agentes de IA (CLAUDE.md la carga en Claude Code)
 └── data/
     ├── raw/                         progreso de los scrapers (los scrapers continúan desde aquí)
@@ -136,6 +141,24 @@ bloquea, la corrida se detiene igual.
 
 Una corrida larga puede dejarse en segundo plano:
 `setsid nohup scrapers/correr_fichas.sh > data/logs/fichas_$(date +%Y%m%d_%H%M).log 2>&1 &`
+
+### Mapa y predicción (dashboard local)
+
+```bash
+python -m app.exportar_modelos                   # una sola vez: ejecuta el notebook y guarda los modelos (~8 min)
+python -m app.servidor                           # abre http://localhost:8000
+```
+
+| Vista | Qué muestra |
+|---|---|
+| Predecir | Un clic pone un pin; con el formulario se ve el precio según cada uno de los 8 modelos, con su error típico, y los 5 avisos más cercanos del mismo tipo |
+| Avisos de prueba | Las 500 propiedades de prueba, coloreadas según cuánto se equivocó cada modelo. Un clic compara el precio publicado con las 8 predicciones |
+| Ranking | El error de cada modelo en prueba y en validación cruzada |
+
+Los modelos salen del notebook tal cual: `app/exportar_modelos.py` lo ejecuta hasta la sección 10 sin modificarlo y guarda
+`app/artefactos/modelos.pkl.gz` (no se sube al repo). El servidor solo los carga. **Si cambia el notebook o los datos, hay que
+exportar de nuevo.** En Windows, joblib imprime avisos `KeyError … joblib_memmapping_folder` al borrar sus archivos
+temporales; no afectan el resultado. Solo el mapa base (OpenStreetMap) necesita internet.
 
 ## Extracción responsable
 
