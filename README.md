@@ -1,6 +1,6 @@
 # Precio de viviendas en Cumbayá, Tumbaco y Puembo
 
-**Proyecto ML 202610 · Grupo 8.** Integrantes: _(completar)_
+**Proyecto ML 202610 · Grupo 8.** Integrantes: Emilio Puga, Nicolás Tovar, Raymond Portilla, Isaac Flores
 
 Predicción del **precio de oferta (USD)** de casas y departamentos en venta en Cumbayá, Tumbaco y Puembo
 (Quito, Ecuador), con datos propios extraídos de [plusvalia.com](https://www.plusvalia.com).
