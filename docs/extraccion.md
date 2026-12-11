@@ -25,7 +25,7 @@ ficha si se visitó, si no la del listado).
 | Práctica | Cómo se cumple |
 |---|---|
 | **robots.txt** | Los tres scrapers descargan `https://www.plusvalia.com/robots.txt` al iniciar (`scrapers/robots.py`). Si no se puede leer, no empiezan. Una URL no permitida no se pide; si el portal redirige a una ruta no permitida, la corrida se detiene. |
-| **Términos de uso** | _Revisados por el equipo el ____ (completar)_. Uso exclusivamente académico, sin fines comerciales ni redistribución de los datos. |
+| **Términos de uso** | Revisados por el equipo el 10 de diciembre de 2026, después de la extracción. Protegen el contenido y las bases de datos del portal, por lo que el uso es exclusivamente académico, sin fines comerciales, y los datos no se publican ni se redistribuyen. |
 | **Ritmo de solicitudes** | Normal: 3–7 s aleatorios entre páginas y una pausa de 1–2,5 min cada 25 páginas. `--rapido` (solo fichas): 1–2,5 s y una pausa de 20–40 s cada 100. Departamentos: ≥ 5 s y ≥ 60 s cada 25. Máximo 500 páginas por ejecución. Una sola sesión de navegador por máquina. |
 | **Sin evasión de bloqueos** | El navegador **no oculta** que está automatizado (no se modifica `navigator.webdriver` ni se usan banderas anti-detección), no usa proxies, no rota identidades y **no resuelve ni evade CAPTCHA**. Ante HTTP 403/429/503 o una página de verificación, la corrida **se detiene** sin reintentar; `correr_fichas.sh` tampoco lanza otra tanda. Solo se reintentan errores de red (timeouts). |
 | **Sin autenticación** | No se inicia sesión; solo se leen páginas públicas. |

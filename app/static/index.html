@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Precios de viviendas · Cumbayá, Tumbaco y Puembo</title>
+<!-- Prompt IA (Claude Code): "Can we make a small frontend that consists of a map, shows the dataset as points
+     based on their coordinates, and lets you add a pin to predict a new property value?" -->
+<!-- Prompt IA (Claude Code): "Conviértelo en un dashboard con los 8 modelos del notebook: los 8 precios de un pin
+     nuevo, los 500 avisos de prueba con el precio real frente a cada predicción, y un ranking de los modelos." -->
+<!-- Prompt IA (Claude Code): "Corre la crítica y la auditoría de impeccable sobre el dashboard y aplica los arreglos." -->
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="estilos.css">
+<script src="vendor/leaflet/leaflet.js" defer></script>
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<main class="panel">
+  <header>
+    <h1>Precio de viviendas</h1>
+    <p class="sub">Cumbayá, Tumbaco y Puembo: 8 modelos entrenados con avisos de Plusvalía. Proyecto de ML, Grupo 8.</p>
+  </header>
+
+  <p class="cargando" id="cargando">Cargando los modelos…</p>
+  <div class="error" id="errorCarga" role="alert" hidden>
+    <p id="textoError"></p>
+    <button type="button" class="secundario" id="reintentar">Reintentar</button>
+  </div>
+  <p class="oculto" role="status" id="estado"></p>
+
+  <div id="vistas" inert>
+    <div role="tablist" aria-label="Vistas" class="pestanas">
+      <button role="tab" id="tab-predecir" aria-controls="vista-predecir" aria-selected="true">Predecir</button>
+      <button role="tab" id="tab-prueba" aria-controls="vista-prueba" aria-selected="false" tabindex="-1">Avisos de prueba</button>
+      <button role="tab" id="tab-ranking" aria-controls="vista-ranking" aria-selected="false" tabindex="-1">Ranking</button>
+    </div>
+
+    <section id="vista-predecir" role="tabpanel" aria-labelledby="tab-predecir">
+      <p class="guia"><span id="pinInfo">Haz clic en el mapa para ubicar la propiedad.</span>
+        <button type="button" class="enlace" id="pinCentro">Usar el centro del mapa</button></p>
+      <form id="form" novalidate>
+        <div class="campo"><label for="tipo">Tipo</label>
+          <select id="tipo" name="tipo_inmueble"><option>Casa</option><option>Departamento</option></select></div>
+        <div class="campo"><label for="zona">Zona</label>
+          <select id="zona" name="zona"><option value="">Según el pin</option>
+            <option>Cumbayá</option><option>Tumbaco</option><option>Puembo</option></select></div>
+        <div class="campo"><label for="total" id="etqTotal">Terreno (m²)</label>
+          <input id="total" name="area_total_m2" type="number" min="20" max="100000" step="any" placeholder="p. ej. 400"></div>
+        <div class="campo"><label for="construida">Construida (m²)</label>
+          <input id="construida" name="area_construida_m2" type="number" min="20" max="10000" step="any" placeholder="p. ej. 220"></div>
+        <div class="campo"><label for="habitaciones">Habitaciones</label>
+          <input id="habitaciones" name="habitaciones" type="number" min="1" max="15" step="1" value="3"></div>
+        <div class="campo"><label for="banos">Baños</label>
+          <input id="banos" name="banos" type="number" min="1" max="12" step="1" value="3"></div>
+        <div class="campo"><label for="parqueaderos">Parqueaderos</label>
+          <input id="parqueaderos" name="parqueaderos" type="number" min="0" max="20" step="1" value="2"></div>
+        <div class="campo"><label for="antiguedad">Antigüedad (años)</label>
+          <input id="antiguedad" name="antiguedad_anios" type="number" min="0" max="80" step="1" placeholder="0 = a estrenar"></div>
+        <div class="campo ancho"><label for="titulo">Título del aviso (opcional)</label>
+          <input id="titulo" name="titulo" maxlength="200" autocomplete="off" aria-describedby="ayudaTitulo" placeholder="p. ej. Casa de lujo con vista">
+          <span class="ayuda" id="ayudaTitulo">Solo lo usa «Mezcla + textos».</span></div>
+        <details class="ancho">
+          <summary>Más datos: alícuota, pisos y amenidades</summary>
+          <div class="rejilla">
+            <div class="campo"><label for="alicuota">Alícuota (USD/mes)</label>
+              <input id="alicuota" name="alicuota_usd" type="number" min="0" max="5000" step="any"></div>
+            <div class="campo"><label for="pisos">Pisos</label>
+              <input id="pisos" name="pisos" type="number" min="1" max="40" step="1"></div>
+          </div>
+          <fieldset>
+            <legend>Amenidades (sin marcar = no se sabe)</legend>
+            <div class="amen" id="amen"></div>
+          </fieldset>
+        </details>
+        <button type="submit" id="boton" class="primario ancho" disabled>Pon un pin en el mapa</button>
+      </form>
+      <div id="resultado"></div>
+    </section>
+
+    <section id="vista-prueba" role="tabpanel" aria-labelledby="tab-prueba" hidden>
+      <p class="guia">Los modelos no vieron estos avisos al entrenar: aquí se nota cuánto se equivocan con una propiedad
+        que no conocen. Haz clic en un punto del mapa.</p>
+      <div class="barra">
+        <div class="campo"><label for="modeloPrueba">Colorear el mapa según</label>
+          <select id="modeloPrueba"></select></div>
+        <button type="button" id="alAzar" class="secundario">Aviso al azar</button>
+      </div>
+      <p class="resumen" id="resumenModelo"></p>
+      <details id="peores">
+        <summary>Los 10 mayores errores de este modelo</summary>
+        <ol class="lista" id="listaPeores"></ol>
+      </details>
+      <div id="detalle"></div>
+    </section>
+
+    <section id="vista-ranking" role="tabpanel" aria-labelledby="tab-ranking" hidden>
+      <p class="titular" id="titularRanking"></p>
+      <div class="campo"><label for="metrica">Medida</label>
+        <select id="metrica"></select></div>
+      <p class="guia" id="explicaMetrica"></p>
+      <div id="ranking"></div>
+      <p class="nota" id="notaRanking"></p>
+      <details>
+        <summary>Qué es cada modelo</summary>
+        <dl id="queEs"></dl>
+      </details>
+      <details>
+        <summary>Más medidas en una tabla</summary>
+        <div class="desplaza" id="tablaRanking" tabindex="0" role="region" aria-label="Más medidas"></div>
+      </details>
+    </section>
+  </div>
+</main>
+<section id="mapa" aria-label="Mapa de propiedades"></section>
+</body>
+</html>

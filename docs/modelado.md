@@ -54,7 +54,7 @@ LGBMRegressor(n_estimators=600, learning_rate=0.02, num_leaves=31, min_child_sam
 **Para predecir una casa nueva** hay que calcular el embedding de su descripción con `bge-m3`, ocultando antes los números. Sin
 descripción también funciona (se usa un vector de ceros), con menos precisión.
 
-> **Pendiente:** la app de la rama `feat/mapa-prediccion` (`app/modelo.py`) todavía entrena el Random Forest anterior.
+> El dashboard (`app/`) usa estos mismos modelos: `python -m app.exportar_modelos` los guarda desde el notebook.
 
 ## Experimento: descripciones de los avisos
 
