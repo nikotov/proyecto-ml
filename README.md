@@ -189,7 +189,7 @@ usados están como comentarios `# Prompt IA:` al inicio de cada script y en las 
 
 ## Referencias
 
-Lista completa en formato IEEE en la sección 14 del notebook. Principales:
+Lista completa en formato IEEE en la sección 15 del notebook. Principales:
 
 [1] F. Pedregosa *et al.*, "Scikit-learn: Machine learning in Python," *J. Mach. Learn. Res.*, vol. 12, pp. 2825–2830, 2011.
 
